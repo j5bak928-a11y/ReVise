@@ -13,6 +13,20 @@ ReVISE is not made or supported by VISE's author. Please report its problems her
 
 Everything else is VISE's: see [vise/README.md](vise/README.md).
 
+## Which mods work
+
+Most mods made for VISE should work, but not every one is tested.
+
+| Mod | What it needs |
+|---|---|
+| VISE plugin (`.asi`) | No rebuild. The original file goes in a mod folder with a `mod.toml` and the small loader from `vise-files`. |
+| Luau script (`.luau`) | No rebuild. Put it in `mods/.pengvin/data/vise/user-scripts`. |
+| Models, textures and other game files made for VISE | Usually no rebuild, only the right folder: see [vise/README.md](vise/README.md). |
+| Mod with its own `.dll`, made for another loader | Does not work through ReVISE. It has to be rebuilt for WingVIn from its source code. |
+
+A mod can still fail if it needs something ReVISE does not have yet, a newer VISE, or another game version. If a VISE mod
+works on the original VISE but not here, please report it.
+
 ## State
 
 Early. Made for game version 1.0.2.1 and tested on WingVIn 0.1.19 with 21 mods, in short automatic runs. Expect bugs in
