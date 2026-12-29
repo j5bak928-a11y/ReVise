@@ -1,6 +1,6 @@
 name = "ReVISE"
 version = "1.2.0-pengvin.3"
-author = "letilav0"
+author = "j5bak928-a11y, based on VISE by letilav0"
 description = "VI Script Extender native host with Luau runtime, HUD/UI bridge, plugin loader, and optional DevBridge/MCP debugging for the title."
 library = "libvise.so"
 enabled = false
