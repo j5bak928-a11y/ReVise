@@ -6,4 +6,8 @@ cargo build --release --locked -p vise "$@"
 mkdir -p dist
 python -I wingvin/tools/package.py dist "vise=$CARGO_TARGET_DIR/$CARGO_BUILD_TARGET/release/vise.dll"
 cp LICENSE dist/vise/LICENSE-GPL-3.0.txt
+# The libraries built into vise.dll.
+cp vise/third_party/imgui/LICENSE.txt dist/vise/LICENSE-imgui-MIT.txt
+cp vise/third_party/luau/LICENSE.txt dist/vise/LICENSE-Luau-MIT.txt
+cp vise/third_party/luau/lua_LICENSE.txt dist/vise/LICENSE-Lua-MIT.txt
 bash wingvin/tools/companions.sh "$(cygpath -m "$PWD/dist/vise")"
