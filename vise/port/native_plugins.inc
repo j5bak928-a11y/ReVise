@@ -368,14 +368,11 @@ void load_companion_modules()
 
 // The plugins folders other PengVIn mods registered (vise:register_natives). Loaded in place, so a plugin finds
 // the files beside it, and never reloaded, like the plugins of a VISE package.
-struct NativeFolder {
-    std::string name;
-    std::filesystem::path dir;
-};
 std::mutex g_native_folders_mutex;
-std::vector<NativeFolder> g_native_folders;         // g_native_folders_mutex: every folder registered
+std::vector<vise::port::PluginFolder> g_native_folders;         // g_native_folders_mutex: every folder registered
 std::size_t g_native_folders_loaded = 0u;           // g_native_folders_mutex
 std::atomic<bool> g_native_folders_pending{false};
+vise::port::LoadedPluginFiles g_native_folder_files;  // script thread
 
 // Script thread, caller holds g_dispatch_mutex.
 void load_native_folders() noexcept
@@ -383,7 +380,7 @@ void load_native_folders() noexcept
     if (!g_native_folders_pending.load(std::memory_order_acquire) || !g_plugin_manager || !g_core)
         return;
     try {
-        std::vector<NativeFolder> folders;
+        std::vector<vise::port::PluginFolder> folders;
         {
             std::scoped_lock lock(g_native_folders_mutex);
             folders.assign(g_native_folders.begin() + static_cast<std::ptrdiff_t>(g_native_folders_loaded),
@@ -391,20 +388,15 @@ void load_native_folders() noexcept
             g_native_folders_loaded = g_native_folders.size();
             g_native_folders_pending.store(false, std::memory_order_release);
         }
+        vise::port::mods_first(folders);
         for (const auto& folder : folders) {
-            std::vector<std::filesystem::path> files;
-            std::error_code ec;
-            for (std::filesystem::directory_iterator it(folder.dir, ec), end; !ec && it != end; it.increment(ec)) {
-                std::string ext = path_utf8(it->path().extension());
-                std::transform(ext.begin(), ext.end(), ext.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                std::error_code file_ec;
-                if (ext == ".asi" && it->is_regular_file(file_ec))
-                    files.push_back(it->path());
-            }
-            std::sort(files.begin(), files.end());
-            for (const auto& file : files) {
-                const std::string label = "'" + path_utf8(file.filename()) + "' of mod '" + folder.name + "'";
+            for (const auto& file : vise::port::plugin_files(folder.dir)) {
+                const std::string label = "'" + path_utf8(file.filename()) + "' of " +
+                                          (folder.own ? folder.name : "mod '" + folder.name + "'");
+                if (g_native_folder_files.skip(folder, file)) {
+                    log_unfiltered(VISE_LOG_WARN, "plugin " + label + " is not loaded: an installed mod has it already");
+                    continue;
+                }
 #ifdef _WIN32
                 // A plugin with hooks of its own looks for free memory near the title itself, and by now there is
                 // none: 512 KiB of what VISE kept.
@@ -413,9 +405,10 @@ void load_native_folders() noexcept
 #endif
                 const auto result = g_plugin_manager->load_plugin(
                     file, {folder.dir, std::filesystem::path(g_mod_dir) / "windows"}, false);
-                if (result.status == VISE_OK)
+                if (result.status == VISE_OK) {
+                    g_native_folder_files.add(file);
                     log_unfiltered(VISE_LOG_INFO, "loaded plugin " + label);
-                else
+                } else
                     log_unfiltered(VISE_LOG_ERROR, "plugin " + label + ": " + result.message);
             }
         }

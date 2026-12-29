@@ -95,6 +95,7 @@
 #include "save_blob_platform.hpp"
 #include "script_tasks.hpp"
 #include "pause_hold.hpp"
+#include "plugin_folder.hpp"
 #include "script_stand_in.hpp"
 #include "story_observer.hpp"
 #include "hud_replay.hpp"
@@ -7417,8 +7418,9 @@ void pengvin_vise_register_plugin(const char* name, uintptr_t init_ptr,
     start_pending_children();
 }
 
-// Another PengVIn mod's folder of Windows plugins (.asi). Its first tick loads them, on the script thread.
-void pengvin_vise_register_native_folder(const char* name, const char* dir) noexcept
+// A folder of Windows plugins (.asi): another PengVIn mod's, or the player's `own`. The next tick loads them, on the
+// script thread.
+void pengvin_vise_register_native_folder(const char* name, const char* dir, bool own) noexcept
 {
     if (!name || !*name || !dir || !*dir)
         return;
@@ -7429,7 +7431,7 @@ void pengvin_vise_register_native_folder(const char* name, const char* dir) noex
             if (known.name == name && known.dir == folder)
                 return;
         }
-        g_native_folders.push_back({name, std::move(folder)});
+        g_native_folders.push_back({name, std::move(folder), own});
         g_native_folders_pending.store(true, std::memory_order_release);
     } catch (...) {
     }

@@ -24,7 +24,7 @@ Most mods made for VISE should work, but not every one is tested.
 
 | Mod | What it needs |
 |---|---|
-| VISE plugin (`.asi`) | No rebuild. The original file goes in a mod folder with a `mod.toml` and the small loader from `vise-files`. |
+| VISE plugin (`.asi`) | No rebuild. Put the original file in `mods/.pengvin/data/vise/user-plugins`, with the files that came with it. |
 | Luau script (`.luau`) | No rebuild. Put it in `mods/.pengvin/data/vise/user-scripts`. |
 | Models, textures and other game files made for VISE | Usually no rebuild, only the right folder: see [vise/README.md](vise/README.md). |
 | Mod with its own `.dll`, made for another loader | Does not work through ReVISE. It has to be rebuilt for WingVIn from its source code. |

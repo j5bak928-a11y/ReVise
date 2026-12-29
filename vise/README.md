@@ -48,6 +48,10 @@ Based on [upstream v1.2.0](https://github.com/letilav0/VISE/tree/bfa75e3b29f73e7
   - VISE Menu's **Create Starter Script** saves its script there.
   - Where VISE or a mod has a file of the same name, theirs is used and the log says so. Give yours another name.
   - `user-scripts` can itself be a link to a folder elsewhere; links inside it are skipped.
+- Original Windows plugins (`.asi`) go in `.pengvin/data/vise/user-plugins/` in the mods folder, with the files that came with them. VISE makes the folder when it starts and loads every `.asi` right inside it at the next start; updates leave it alone.
+  - To turn a plugin off, take its file out of the folder. All of them are off when VISE is off.
+  - A plugin that an installed mod already brings is not loaded a second time, and the log says so.
+  - A library that has to load before the game reads its first file does not work from here. It needs a mod folder with the loader from `vise-files`.
 - Live script editing: save a script in `user-scripts` or a mod's `scripts` folder and the running game loads it.
 - The update reminder: at start VISE asks GitHub once for its latest release (through PengVIn's HTTP call for mods) and shows the "Outdated VISE" watermark bottom right when a newer one exists. `update_reminder = false` in `vise.ini` or VISE Menu's reminder row turns it off. Needs a PengVIn with the HTTP call; on an older one nothing is fetched and the log says so.
 - **DevBridge / MCP developer tooling**: loopback HTTP debug server with live Luau eval, fixed read-only player/animation inspection, logs, perf, plugins, script listing and hot-reload, plus `POST /v1/menu/action` to drive VISE Menu. Requests enforce a loopback `Host`, reject any `Origin`, require JSON POST bodies, and use a per-session bearer token written to `devbridge.json` (mode 0600).

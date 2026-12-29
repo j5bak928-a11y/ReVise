@@ -58,7 +58,7 @@ unsafe extern "C" {
         detach_ptr: usize,
         on_load_ptr: usize,
     );
-    fn pengvin_vise_register_native_folder(name: *const std::ffi::c_char, dir: *const std::ffi::c_char);
+    fn pengvin_vise_register_native_folder(name: *const std::ffi::c_char, dir: *const std::ffi::c_char, own: bool);
     fn pengvin_vise_register_vk_provider(fn_ptr: usize);
     fn pengvin_vise_toggle_menu();
     fn pengvin_vise_set_menu_toggle_action_id(id: ActionId);
@@ -403,7 +403,7 @@ impl ViseMod {
                     (val.get("name").and_then(|v| v.as_str()), val.get("dir").and_then(|v| v.as_str()))
                     && let (Ok(cname), Ok(cdir)) = (CString::new(name), CString::new(dir))
                 {
-                    unsafe { pengvin_vise_register_native_folder(cname.as_ptr(), cdir.as_ptr()) };
+                    unsafe { pengvin_vise_register_native_folder(cname.as_ptr(), cdir.as_ptr(), false) };
                 }
             }
             TOPIC_REGISTER_VFS => {
@@ -631,6 +631,19 @@ impl NativeMod for ViseMod {
         match scripts.set_own_dir(&own_scripts) {
             Ok(()) => host.log(LogLevel::Info, &format!("vise: your own Luau scripts go in {}", own_scripts.display())),
             Err(err) => host.log(LogLevel::Warn, &format!("vise: no scripts from {}: {err}", own_scripts.display())),
+        }
+
+        // The player's own plugins: loaded as they are, after those of installed mods.
+        let own_plugins = data_dir.join("user-plugins");
+        match (fs::create_dir_all(&own_plugins), CString::new(own_plugins.to_string_lossy().as_ref())) {
+            (Ok(()), Ok(dir)) => {
+                unsafe { pengvin_vise_register_native_folder(c"user-plugins".as_ptr(), dir.as_ptr(), true) };
+                host.log(LogLevel::Info, &format!("vise: your own plugins (.asi) go in {}", own_plugins.display()));
+            }
+            (made, _) => host.log(
+                LogLevel::Warn,
+                &format!("vise: no plugins from {}: {:?}", own_plugins.display(), made.err()),
+            ),
         }
 
         // Clean up any stream assets staged in a previous session before vise-vfs runs its initial scan.

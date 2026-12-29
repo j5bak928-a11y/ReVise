@@ -61,7 +61,12 @@ extern "C" fn pengvin_vise_register_vk_provider(_fn_ptr: usize) {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn pengvin_vise_register_native_folder(_name: *const std::ffi::c_char, _dir: *const std::ffi::c_char) {}
+extern "C" fn pengvin_vise_register_native_folder(
+    _name: *const std::ffi::c_char,
+    _dir: *const std::ffi::c_char,
+    _own: bool,
+) {
+}
 #[unsafe(no_mangle)]
 extern "C" fn pengvin_vise_register_plugin(_name: *const std::ffi::c_char, _init: usize, _shutdown: usize) {
     not_expected();
