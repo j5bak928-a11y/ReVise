@@ -1,0 +1,17 @@
+[package]
+name = "vise-files"
+description = "Hands a mod folder of scripts, original Windows plugins and game files to VISE on WingVIn"
+version = "1.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "vise_files"
+crate-type = ["cdylib"]
+
+[dependencies]
+pengvin-mod = { path = "../sdk/pengvin-mod" }
+vise-bridge = { path = "../vise-bridge" }
+
+[workspace]

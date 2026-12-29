@@ -25,7 +25,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -648,7 +648,7 @@ namespace menu_settings_detail {
 
 inline void module_anchor_symbol() noexcept {}
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 [[nodiscard]] inline std::filesystem::path query_module_file_path(HMODULE mod) {
     std::wstring buf(512u, L'\0');
     for (;;) {
@@ -677,7 +677,7 @@ inline void probe_menu_toggle_kerosene_asi() noexcept {
         return;
     }
     bool present = true;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     try {
         HMODULE self_mod = nullptr;
         if (::GetModuleHandleExW(
@@ -785,7 +785,7 @@ namespace menu_settings_detail {
         }
     }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     // MOVEFILE_WRITE_THROUGH is rejected by Wine (ERROR_INVALID_PARAMETER /
     // ERROR_NOT_SUPPORTED). Fall back to replace, then ReplaceFile, then copy.
     auto try_move = [&](DWORD flags) noexcept -> bool {
@@ -980,7 +980,7 @@ inline void retarget_settings_filename_case(std::filesystem::path& file_path) {
 
 [[nodiscard]] inline std::filesystem::path resolve_default_settings_path() {
     std::filesystem::path fallback_dir;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     wchar_t* local_app_data = nullptr;
     std::size_t len = 0u;
     if (_wdupenv_s(&local_app_data, &len, L"LOCALAPPDATA") == 0 && local_app_data != nullptr) {

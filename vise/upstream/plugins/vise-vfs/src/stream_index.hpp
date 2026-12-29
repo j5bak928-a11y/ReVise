@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #include "vfs_platform.hpp" // PengVIn port
 #endif
 
@@ -748,7 +748,7 @@ public:
                         continue;
                     }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
                     if (utf8_local.size() > kStreamMaxPathBytes) {
 #else
                     // PengVIn: RawStreamer gets the path the title sees the file at (stream_hook.cpp).

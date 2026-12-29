@@ -72,7 +72,7 @@ inline constexpr std::array<uint8_t, 16u> subtitle_add_speaker_prologue = {
     0x55u, 0x53u, 0xB8u, 0x30u, 0x18u, 0x00u, 0x00u, 0xE8u,
 };
 
-#if !defined(_WIN32) && (defined(__x86_64__) || defined(__amd64__))
+#if !defined(VISE_OS_WINDOWS) && (defined(__x86_64__) || defined(__amd64__))
 #    define VISE_SUBTITLE_GAME_CALL __attribute__((ms_abi))
 #else
 #    define VISE_SUBTITLE_GAME_CALL

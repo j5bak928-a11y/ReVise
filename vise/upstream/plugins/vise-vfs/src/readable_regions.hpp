@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <limits>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -135,7 +135,7 @@ private:
         tls.next = (tls.next + 1u) % kTlsCapacity;
     }
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     struct SharedLock {
         explicit SharedLock(SRWLOCK& lock) noexcept : lock_(lock) {
             AcquireSRWLockShared(&lock_);

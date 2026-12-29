@@ -35,8 +35,11 @@ impl ProgramsApi {
     }
 }
 
-/// `ENOSYS` on Linux, the one errno this crate answers itself.
+/// `ENOSYS`, the one errno this crate answers itself.
+#[cfg(unix)]
 const ENOSYS: i32 = 38;
+#[cfg(windows)]
+const ENOSYS: i32 = 40;
 
 /// A program to start, lent to `ProgramsApi::run` for the call only.
 #[repr(C)]
@@ -98,6 +101,7 @@ pub struct Programs<'a> {
 impl Programs<'_> {
     /// Starts `argv[0]` with the rest as its arguments, `input` as its input or nothing, `extra`
     /// outputs past its errors, and the network if `network`.
+    #[cfg(unix)]
     pub fn start(
         &self,
         argv: &[&str],
@@ -142,6 +146,59 @@ impl Programs<'_> {
             extra: started.extra[..extra.min(8)]
                 .iter()
                 .map(|&fd| own(fd))
+                .collect(),
+        })
+    }
+
+    /// Starts `argv[0]` with the rest as its arguments, `input` as its input or nothing, `extra`
+    /// outputs past its errors, and the network if `network`.
+    #[cfg(windows)]
+    pub fn start(
+        &self,
+        argv: &[&str],
+        input: Option<std::os::windows::io::BorrowedHandle<'_>>,
+        extra: usize,
+        network: bool,
+    ) -> std::io::Result<Started> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        let invalid = std::io::ErrorKind::InvalidInput;
+        let args = argv
+            .iter()
+            .map(|a| std::ffi::CString::new(*a))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| std::io::Error::new(invalid, e))?;
+        let pointers: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).collect();
+        let run = ProgramRun {
+            size: size_of::<ProgramRun>() as u32,
+            argc: pointers.len() as u32,
+            argv: pointers.as_ptr(),
+            input: input.map_or(-1, |h| h.as_raw_handle() as isize as i32),
+            extra: u32::try_from(extra).map_err(|e| std::io::Error::new(invalid, e))?,
+            flags: if network { ProgramRun::NETWORK } else { 0 },
+        };
+        let mut started = ProgramStarted {
+            size: size_of::<ProgramStarted>() as u32,
+            pid: 0,
+            output: -1,
+            errors: -1,
+            extra: [-1; 8],
+        };
+        // SAFETY: `run` and the strings it points at are live; the host fills `started`.
+        let errno = unsafe { (self.api.run)(self.api.ctx, &run, &mut started) };
+        if errno != 0 {
+            return Err(std::io::Error::from_raw_os_error(errno));
+        }
+        // SAFETY: on 0 the host hands over these handles, open and owned by no one else.
+        let own = |h: i32| {
+            std::fs::File::from(unsafe { OwnedHandle::from_raw_handle(h as isize as *mut _) })
+        };
+        Ok(Started {
+            pid: started.pid,
+            output: own(started.output),
+            errors: own(started.errors),
+            extra: started.extra[..extra.min(8)]
+                .iter()
+                .map(|&h| own(h))
                 .collect(),
         })
     }

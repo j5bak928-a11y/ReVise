@@ -2,7 +2,7 @@
 
 #include <string>
 #include <string_view>
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include <windows.h>
 #include <cstdio>
 #endif
@@ -55,7 +55,7 @@ inline std::string game_dir_utf8(const std::string& s) {
     return {};
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 inline std::wstring env(const wchar_t* name) {
     const DWORD n = GetEnvironmentVariableW(name, nullptr, 0);
     if (!n || n > 32768) return {};

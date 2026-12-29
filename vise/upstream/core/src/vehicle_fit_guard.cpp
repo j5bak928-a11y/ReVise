@@ -15,7 +15,7 @@ namespace vise::core {
 namespace {
 
 // invoke_guarded needs SEH on Windows, which only MSVC-compatible compilers have.
-#if defined(_WIN32) && !defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && !defined(VISE_OS_WINDOWS)
 constexpr bool catches_faults = false;
 #else
 constexpr bool catches_faults = true;

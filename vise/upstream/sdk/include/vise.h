@@ -19,7 +19,7 @@ extern "C" {
 #define VISE_ABI_MAJOR 1
 #define VISE_ABI_MINOR 11
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  define VISE_CALL __cdecl
 #  ifdef VISE_BUILDING_CORE
 #    define VISE_EXPORT __declspec(dllexport)

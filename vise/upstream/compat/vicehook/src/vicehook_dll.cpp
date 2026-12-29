@@ -26,7 +26,7 @@
 #include "vicehook_keys.hpp"
 #include "vicehook_pad.hpp"
 #include "vicehook_raster.hpp"
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #include "vicehook_platform.hpp" // PengVIn port
 #endif
 
@@ -57,12 +57,12 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  include <tlhelp32.h>
 #  include <wincodec.h>
 #  include <wrl/client.h>
 #endif
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
 #  include <intrin.h>
 #endif
 
@@ -359,7 +359,7 @@ bool on_script_context(const ViceHookRuntime& rt) noexcept
 
 HMODULE module_from_address(const void* address) noexcept
 {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     return vise::compat::vh_platform::module_from_address(address);
 #else
     HMODULE mod = nullptr;
@@ -468,7 +468,7 @@ bool ensure_model_loaded_live(const vise_host_api_v1* host, uint64_t model_key) 
 
 bool is_extended_vk(uint32_t vk) noexcept
 {
-#if defined(_WIN32) || defined(VISE_VH_PENGVIN)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_VH_PENGVIN)
     switch (vk) {
     case VK_INSERT:
     case VK_DELETE:
@@ -987,12 +987,12 @@ bool invoke_keyboard_handler(KeyboardHandler handler, DWORD key, WORD repeats, B
     return vise::compat::vh_platform::guarded_call(
         [&]() { handler(key, repeats, scan_code, extended, alt, was_down, up); });
 #endif
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
 #endif
         handler(key, repeats, scan_code, extended, alt, was_down, up);
         return true;
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -1042,7 +1042,7 @@ void dispatch_key(uint32_t vk_code, int32_t down, uint32_t modifiers) noexcept
 
     const DWORD key = static_cast<DWORD>(vk_code);
     const WORD repeats = 1u;
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     const BYTE scan_code = static_cast<BYTE>(MapVirtualKeyW(vk_code, MAPVK_VK_TO_VSC) & 0xFFu);
 #elif defined(VISE_VH_PENGVIN)
     const BYTE scan_code = vise::compat::vh_platform::scan_code(vk_code);
@@ -1190,12 +1190,12 @@ bool invoke_on_load(vise_vh_on_load_fn callback)
 #ifdef VISE_VH_PENGVIN
     return vise::compat::vh_platform::guarded_call([&]() { callback(); });
 #endif
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
 #endif
         callback();
         return true;
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -1574,7 +1574,7 @@ void reset_native_faults() noexcept
 
 int call_native_seh(const vise_host_api_v1* host, uint64_t hash, vise_native_ctx_v1* call) noexcept
 {
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
         return host->invoke_native(host->ctx, hash, call) == VISE_OK ? 0 : 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -1685,7 +1685,7 @@ int probe_hook_feature(const char* name) noexcept
 
 } // namespace
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID /*reserved*/)
 {
     if (reason == DLL_PROCESS_ATTACH) {
@@ -2415,7 +2415,7 @@ VH_API int createTexture(const char* utf8Path)
         const auto* begin = reinterpret_cast<const char8_t*>(raw.data());
         const std::filesystem::path probe(std::u8string_view(begin, raw.size()));
         if (probe.is_relative()) {
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
             HMODULE caller = nullptr;
             if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -3006,7 +3006,7 @@ bool is_vehicle(Vehicle vehicle)
 
 int live_vehicle_parts(uintptr_t base, Vehicle vehicle, uint32_t* out, int cap) noexcept
 {
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     // Both helpers are from the verified 1.0.2.1 vehicle ECS path. The
     // component owns an array of pointers to installed catalog entries.
     constexpr uintptr_t resolve_vehicle = 0x00D35050u;
@@ -3109,7 +3109,7 @@ VH_API int animSceneMake(uint32_t scene, const float* origin)
     HMODULE owner{};
     {
         std::scoped_lock lock(rt.mutex);
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
         owner = current_script_module(rt, _ReturnAddress());
 #else
         owner = current_script_module(rt, nullptr);
@@ -3605,12 +3605,12 @@ bool invoke_unload_handler_seh(void (*handler)(void)) noexcept
 #ifdef VISE_VH_PENGVIN
     return vise::compat::vh_platform::guarded_call([&]() { handler(); });
 #endif
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
 #endif
         handler();
         return true;
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -3898,12 +3898,12 @@ bool invoke_native_watcher_seh(NativeWatcher fn, uint64_t id, const uint64_t* ar
 #ifdef VISE_VH_PENGVIN
     return vise::compat::vh_platform::guarded_call([&]() { fn(id, args, argc, ret); });
 #endif
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
 #endif
         fn(id, args, argc, ret);
         return true;
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }

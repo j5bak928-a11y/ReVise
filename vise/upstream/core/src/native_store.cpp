@@ -10,7 +10,7 @@
 //   0x04D9C140  game allocator (align, size)
 #include <vise/native_store.hpp>
 #include <vise/store_redirect.hpp>
-#if (defined(_WIN32) && defined(_MSC_VER) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
 #include <vise/fault_guard.hpp>
 #include <vise/game_call.hpp>
 #include <vise/jump_hook.hpp>

@@ -7,7 +7,10 @@
 
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 /// Lists the staged files, one per line: inode, length, modification time in nanoseconds, path in the folder.
@@ -22,7 +25,17 @@ struct Identity {
 }
 
 impl Identity {
-    fn of(meta: &Metadata) -> Self {
+    #[cfg(windows)]
+    fn of(path: &Path, meta: &Metadata) -> Self {
+        Self {
+            inode: file_id(path).map_or(0, |(id, _)| id),
+            len: meta.len(),
+            modified_ns: i128::from(meta.last_write_time()) * 100,
+        }
+    }
+
+    #[cfg(unix)]
+    fn of(_path: &Path, meta: &Metadata) -> Self {
         Self {
             inode: meta.ino(),
             len: meta.len(),
@@ -32,11 +45,44 @@ impl Identity {
 
     /// Unchanged since it was staged (the inode may differ: the mods folder can have been moved to another disk), or
     /// still the link to the mod's own file, which was then edited in place.
-    fn still_ours(&self, now: &Metadata) -> bool {
-        let current = Self::of(now);
+    fn still_ours(&self, path: &Path, now: &Metadata) -> bool {
+        let current = Self::of(path, now);
+        #[cfg(unix)]
+        let links = now.nlink();
+        #[cfg(windows)]
+        let links = file_id(path).map_or(0, |(_, links)| links);
         (current.len == self.len && current.modified_ns == self.modified_ns)
-            || (current.inode == self.inode && now.nlink() > 1)
+            || (current.inode != 0 && current.inode == self.inode && links > 1)
     }
+}
+
+/// The file's number on its disk and how many names it has. The standard library does not tell them on Windows.
+#[cfg(windows)]
+fn file_id(path: &Path) -> Option<(u64, u32)> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    /// `BY_HANDLE_FILE_INFORMATION`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Information {
+        attributes: u32,
+        times: [u32; 6],
+        volume: u32,
+        size: [u32; 2],
+        links: u32,
+        index_high: u32,
+        index_low: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut std::ffi::c_void, out: *mut Information) -> i32;
+    }
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    // No access is asked for, only the file's information; a link is not followed.
+    let file = OpenOptions::new().access_mode(0).custom_flags(OPEN_REPARSE_POINT).open(path).ok()?;
+    let mut info = Information::default();
+    // SAFETY: an open handle, and room for the answer.
+    (unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } != 0)
+        .then(|| (u64::from(info.index_high) << 32 | u64::from(info.index_low), info.links))
 }
 
 #[derive(Debug)]
@@ -187,13 +233,13 @@ fn place(source: &Path, target: &Path) -> io::Result<Identity> {
             }
         }
     }
-    Ok(Identity::of(&fs::symlink_metadata(target)?))
+    Ok(Identity::of(target, &fs::symlink_metadata(target)?))
 }
 
 fn remove_staged(dir: &Path, rel: &Path, identity: &Identity) {
     let target = dir.join(rel);
     match fs::symlink_metadata(&target) {
-        Ok(meta) if meta.is_file() && identity.still_ours(&meta) => {
+        Ok(meta) if meta.is_file() && identity.still_ours(&target, &meta) => {
             if fs::remove_file(&target).is_err() {
                 return;
             }
@@ -308,7 +354,10 @@ mod tests {
         f.write("mod/bags/c.dgtex", "mod");
         f.write("vise/bags/a.dgtex", "player");
         f.write("elsewhere.dgtex", "player's link");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(f.path("elsewhere.dgtex"), f.path("vise/bags/b.dgtex")).unwrap();
+        #[cfg(windows)] // a link needs developer mode there
+        fs::hard_link(f.path("elsewhere.dgtex"), f.path("vise/bags/b.dgtex")).unwrap();
         let mut stage = f.stage();
         let outcome = stage.add_dir(&f.path("mod"));
         assert_eq!((outcome.added, outcome.kept.len()), (1, 2));
@@ -349,7 +398,7 @@ mod tests {
         let f = Folders::new();
         f.write("outside.dgtex", "keep");
         f.write("vise/inside.dgtex", "keep");
-        let id = Identity::of(&fs::metadata(f.path("outside.dgtex")).unwrap());
+        let id = Identity::of(&f.path("outside.dgtex"), &fs::metadata(f.path("outside.dgtex")).unwrap());
         let who = format!("{} {} {}", id.inode, id.len, id.modified_ns);
         let absolute = f.path("outside.dgtex");
         f.write(

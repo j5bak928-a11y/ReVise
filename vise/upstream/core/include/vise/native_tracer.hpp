@@ -119,7 +119,7 @@ private:
     std::filesystem::path file_ = "vise_native_trace.log";
 };
 
-#if defined(_WIN64) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
 bool read_native_trace_memory(const void* source, void* out, std::size_t length) noexcept;
 #endif
 

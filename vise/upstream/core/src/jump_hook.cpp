@@ -30,7 +30,7 @@ bool valid_user_range(std::uintptr_t address, std::size_t length) noexcept
 #if VISE_NEAR_HOOK_WIN64
 bool seh_copy_bytes(void* dst, const void* src, std::size_t len) noexcept
 {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(dst, src, len);
         return true;

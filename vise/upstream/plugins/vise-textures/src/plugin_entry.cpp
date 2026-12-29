@@ -2,7 +2,7 @@
 
 #include <vise.hpp>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -13,7 +13,6 @@
 #else
 #include <textures_platform.hpp>
 #include <cwchar>
-#define _wcsicmp wcscasecmp
 #endif
 
 #include <cstdint>
@@ -26,7 +25,7 @@ namespace {
 
 const vise_host_api_v1* g_host = nullptr;
 vise_handle_t g_tick{};
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PengVIn: other mods' .dgtex files can come after init (vise_textures_plugin_reload). The mutex keeps the
 // runtime's start, reload and stop apart. A reload can come from inside VISE Core's tick, so shutdown lets go
 // of it before it calls Core.
@@ -35,7 +34,7 @@ vise_textures::TargetImage g_target;
 #endif
 
 std::filesystem::path current_module_dir() {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     return vise_textures::platform::module_dir();
 #else
     HMODULE mod = nullptr;
@@ -89,7 +88,7 @@ vise_textures::TargetImage target_from(const vise_target_image_info_v1& image) {
 }
 
 void VISE_CALL on_tick(void* /*user*/, double /*dt_seconds*/) {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     const vise_host_api_v1* host = nullptr;
     {
         std::unique_lock<std::mutex> lifecycle(g_lifecycle_mx, std::try_to_lock);
@@ -131,7 +130,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         api.log(VISE_LOG_ERROR, "[vise-textures] could not register a tick; not loading");
         return st;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     const std::lock_guard<std::mutex> lifecycle(g_lifecycle_mx);
 #endif
     g_host = host;
@@ -142,7 +141,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     if (api.target_image(&image) == VISE_OK) {
         target = target_from(image);
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     g_target = target;
 #endif
 
@@ -156,7 +155,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
 }
 
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     {
         const std::lock_guard<std::mutex> lifecycle(g_lifecycle_mx);
         if (g_host == nullptr || host != g_host) {
@@ -171,7 +170,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
 #endif
     try {
         vise::Host(host).unregister_tick(g_tick);
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
         {
             const std::lock_guard<std::mutex> lifecycle(g_lifecycle_mx);
             vise_textures::stop();
@@ -184,12 +183,12 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     } catch (...) {
     }
     g_tick = {};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     g_host = nullptr;
 #endif
 }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PengVIn: reads mods/textures again after other mods' files were put there (vise_textures_request_rescan in
 // port/pengvin_vise.cpp). The plugin's tick stays registered and logs what happened. False when nothing was
 // read again: the plugin is not running, or the title already opened a planned pool.

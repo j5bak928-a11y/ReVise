@@ -8,7 +8,7 @@
 #include <optional>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -40,7 +40,7 @@ bool enabled(const std::string& value)
 
 fs::path pluginDirectory()
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HMODULE self{};
     static const char marker = 0;
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
@@ -94,10 +94,10 @@ Settings settings(const fs::path& file)
     return config;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 bool guardedCopy(void* dest, const void* src, size_t count)
 {
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
         std::memcpy(dest, src, count);
         return true;
@@ -243,7 +243,7 @@ struct State {
         if (open == next)
             return;
         open = next;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         using SetCaptureFn = void (VISE_CALL *)(int);
         if (HMODULE core = ::GetModuleHandleW(L"vise_core.dll")) {
             if (auto fn = reinterpret_cast<SetCaptureFn>(::GetProcAddress(core, "vise_core_set_input_capture")))
@@ -354,7 +354,7 @@ void VISE_CALL onKey(void*, uint32_t vk, int32_t down, uint32_t mods) try
             s->setOpen(!s->open);
         return;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (!s->open || (mods & (VISE_KEY_MOD_CTRL | VISE_KEY_MOD_ALT)))
         return;
     switch (vk) {
@@ -499,7 +499,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) try
     const auto root = dir.parent_path();
     if (!s->engine.catalog.load(root / "profiles" / "1.0.2.1.json"))
         api.log(VISE_LOG_WARN, "vise-console: missing native map, raw hashes available");
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto log_dir = root;
 #else
     // PengVIn Linux port: writable files go to the mod's data folder, not its install folder.

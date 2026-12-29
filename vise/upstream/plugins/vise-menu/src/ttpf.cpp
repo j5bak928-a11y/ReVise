@@ -58,7 +58,7 @@
 #include <memory>
 #include <mutex>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -104,13 +104,13 @@ Store g_store;
 std::atomic<bool> g_open{false};
 std::mutex g_openMu;
 std::mutex g_ioMu;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 HANDLE g_file = INVALID_HANDLE_VALUE;
 #else
 std::FILE* g_file = nullptr;
 #endif
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 std::string narrowPath(const std::wstring& w) {  // UTF-8
     std::string s;
     for (size_t i = 0; i < w.size(); i++) {
@@ -143,7 +143,7 @@ std::string narrowPath(const std::wstring& w) {  // UTF-8
 #endif
 
 bool fileOpen(const std::wstring& path, uint64_t* size) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
@@ -174,7 +174,7 @@ bool fileOpen(const std::wstring& path, uint64_t* size) {
 }
 
 void fileClose() {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (g_file != INVALID_HANDLE_VALUE) CloseHandle(g_file);
     g_file = INVALID_HANDLE_VALUE;
 #else
@@ -186,7 +186,7 @@ void fileClose() {
 // Reads exactly len bytes at off (bounds already checked against the file size).
 bool readAt(uint64_t off, void* dst, size_t len) {
     std::lock_guard<std::mutex> lock(g_ioMu);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     uint8_t* p = (uint8_t*)dst;
     while (len > 0) {
         DWORD want = len > 0x40000000 ? 0x40000000 : (DWORD)len, got = 0;

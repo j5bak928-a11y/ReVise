@@ -123,7 +123,7 @@ public:
 private:
     uint8_t* target_ = nullptr;
     uint8_t* trampoline_ = nullptr;
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
     void** relay_slot_ = nullptr; // set when hooked through a native relay's import pointer
     void* relay_ = nullptr;       // target that import pointer held before this hook
 #endif

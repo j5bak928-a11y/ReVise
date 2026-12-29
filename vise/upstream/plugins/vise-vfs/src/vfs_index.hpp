@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #include "vfs_platform.hpp" // PengVIn port
 #endif
 
@@ -431,7 +431,7 @@ public:
                         it.increment(ec);
                         continue;
                     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
                     if (!is_extra && it.depth() == 0 && dir_name == "textures") {
                         // PengVIn: vise-textures' folder (mods/textures/*.dgtex, src/lib.rs stages other mods'
                         // there too). They are no mount's files, and must not bring in the fiDevice hook.
@@ -494,7 +494,7 @@ public:
                     std::string utf8_local(
                         reinterpret_cast<const char*>(u8_full.data()), u8_full.size());
                     std::string host_utf8 = utf8_local;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
                     // PengVIn: fiDeviceLocal opens the file by the path the title sees it at.
                     if (!platform::to_title_path(utf8_local)) {
                         ++stats.skipped_invalid_paths;

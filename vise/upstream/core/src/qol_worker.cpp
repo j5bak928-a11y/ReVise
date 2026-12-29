@@ -1,6 +1,6 @@
 #include <vise/qol_worker.hpp>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

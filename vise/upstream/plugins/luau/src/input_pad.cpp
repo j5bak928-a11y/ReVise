@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstring>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -239,7 +239,7 @@ int sdl3_candidate_priority(PadType type, std::string_view name) noexcept
     return 1;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 template <typename Fn>
 bool resolve_win_proc(HMODULE mod, const char* name, Fn& out) noexcept
 {
@@ -274,7 +274,7 @@ struct Sdl3Runtime {
     bool load_attempted = false;
     bool owned_sdl_module = false;
     bool owned_sdl_init = false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HMODULE module = nullptr;
 #else
     void* module = nullptr;
@@ -297,7 +297,7 @@ struct PadBackend {
     PadState state{};
     bool last_used_sdl3 = false;
     Sdl3Runtime sdl3{};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     using GetStateFn = DWORD(WINAPI*)(DWORD, void*);
     GetStateFn get_state = nullptr;
     DWORD active_slot = 4u;
@@ -329,7 +329,7 @@ bool is_sdl3_module_alive(const Sdl3Runtime& rt) noexcept
         return false;
     if (rt.using_test_api)
         return true;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (!rt.module)
         return false;
     if (!rt.owned_sdl_module && ::GetModuleHandleW(L"SDL3.dll") != rt.module)
@@ -359,7 +359,7 @@ void release_sdl3_runtime(Sdl3Runtime& rt) noexcept
     rt.owned_sdl_init = false;
 
     if (rt.owned_sdl_module && rt.module != nullptr) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::FreeLibrary(rt.module);
 #else
         ::dlclose(rt.module);
@@ -398,7 +398,7 @@ bool resolve_sdl3_exports(Sdl3Runtime& rt) noexcept
     rt.next_probe = now + rescan_interval;
 
     Sdl3GamepadApi resolved{};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const HMODULE mod = ::GetModuleHandleW(L"SDL3.dll");
     if (!mod)
         return false;
@@ -508,7 +508,7 @@ bool ensure_sdl3_gamepad_subsystem(Sdl3Runtime& rt) noexcept
     clear_sdl3_gamepad_handles_only(rt);
     rt.owned_sdl_init = false;
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (!rt.using_test_api)
         return false;
 #endif
@@ -753,7 +753,7 @@ bool poll_sdl3(PadState& out_state, bool& out_is_virtual) noexcept
     return true;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // Clean-room XInput ABI layouts (no static XInput import).
 struct XInputGamepadRaw {
     std::uint16_t wButtons;
@@ -1186,7 +1186,7 @@ void poll_pad_backend() noexcept
         return;
     }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (!sdl_connected && g_pad.last_used_sdl3) {
         // SDL3 pad just disconnected: allow immediate XInput/GameInput fallback without rescan delay.
         g_pad.next_scan = {};

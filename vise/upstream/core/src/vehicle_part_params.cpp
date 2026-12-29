@@ -7,7 +7,7 @@
 #include <cstring>
 #include <limits>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -39,7 +39,7 @@ void guarded_memcpy_thunk(void* user)
     std::memcpy(args.dst, args.src, args.size);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 bool range_has_protection(uintptr_t addr, std::size_t size, DWORD required_mask) noexcept
 {
     if (addr < kMinValidPtr || size == 0u ||
@@ -597,7 +597,7 @@ bool default_vehicle_part_read(uintptr_t addr, void* dst, std::size_t size) noex
 {
     if (!dst || size == 0u || addr < kMinValidPtr)
         return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kReadMask = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
                                 PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
                                 PAGE_EXECUTE_WRITECOPY;
@@ -612,7 +612,7 @@ bool default_vehicle_part_write(uintptr_t addr, const void* src, std::size_t siz
 {
     if (!src || size == 0u || addr < kMinValidPtr)
         return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kWriteMask =
         PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     if (!range_has_protection(addr, size, kWriteMask))

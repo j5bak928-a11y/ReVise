@@ -61,29 +61,7 @@ FontRegistry& font_registry()
     return reg;
 }
 
-std::string narrow(const std::wstring& text)
-{
-    std::string out;
-    for (const wchar_t wc : text) {
-        const auto cp = static_cast<uint32_t>(wc);
-        if (cp < 0x80u) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800u) {
-            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp < 0x10000u) {
-            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp < 0x110000u) {
-            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        }
-    }
-    return out;
-}
+std::string narrow(const std::wstring& text) { return wingvin::utf8(text); }
 
 // UTF-8 to code points; false on a malformed sequence (MultiByteToWideChar's refusal).
 bool decode_utf8(std::string_view text, std::vector<uint32_t>& out)
@@ -118,7 +96,7 @@ std::wstring widen(const std::string& utf8)
 // DirectWrite's IDWriteFontFile::Analyze, as far as "is this a font file and how many faces".
 bool font_file_supported(const std::wstring& path)
 {
-    std::ifstream in(narrow(path), std::ios::binary);
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
     unsigned char head[12]{};
     if (!in.read(reinterpret_cast<char*>(head), sizeof(head)))
         return false;

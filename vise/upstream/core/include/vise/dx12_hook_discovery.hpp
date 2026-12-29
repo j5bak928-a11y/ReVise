@@ -4,7 +4,7 @@
 
 #include <cstddef>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 #include <stop_token>
 

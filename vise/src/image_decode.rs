@@ -7,7 +7,6 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::fs::File;
 use std::io::{Cursor, Read};
-use std::os::unix::ffi::OsStrExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use image::{ImageFormat, ImageReader, Limits};
@@ -98,7 +97,9 @@ pub unsafe extern "C" fn pengvin_vise_decode_image(
     if path.is_empty() {
         return false;
     }
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    let Ok(path) = path.to_str().map(std::path::Path::new) else {
+        return false;
+    };
     let Ok(Some(picture)) = catch_unwind(AssertUnwindSafe(|| read_file(path).and_then(|b| decode(&b)))) else {
         return false;
     };
@@ -267,7 +268,9 @@ pub unsafe extern "C" fn pengvin_vise_image_size(path: *const c_char, out_w: *mu
     if path.is_empty() {
         return false;
     }
-    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()));
+    let Ok(path) = path.to_str().map(std::path::Path::new) else {
+        return false;
+    };
     let Ok(Some((w, h))) = catch_unwind(AssertUnwindSafe(|| header_size(path))) else {
         return false;
     };
@@ -445,7 +448,7 @@ mod tests {
         std::fs::write(&good, bmp(&pattern(2, 2))).unwrap();
         std::fs::write(&bad, b"garbage").unwrap();
         let missing = dir.join("missing.png");
-        let cstr = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
+        let cstr = |p: &std::path::Path| std::ffi::CString::new(p.to_str().unwrap()).unwrap();
 
         let mut rgba: *mut u8 = std::ptr::null_mut();
         let (mut w, mut h) = (7u32, 7u32);
@@ -480,7 +483,7 @@ mod tests {
     fn image_size_reads_the_header_of_each_format() {
         let dir = std::env::temp_dir().join(format!("vise-image-size-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cstr = |p: &std::path::Path| std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
+        let cstr = |p: &std::path::Path| std::ffi::CString::new(p.to_str().unwrap()).unwrap();
         // Sides above decode's 2048 still report: ViceHook's own cap is 65535.
         let cases: [(&str, Vec<u8>, (u32, u32)); 4] = [
             ("a.png", png(&solid(MAX_SIDE + 3, 2, RED)), (MAX_SIDE + 3, 2)),

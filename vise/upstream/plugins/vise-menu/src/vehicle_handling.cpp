@@ -3,7 +3,7 @@
 
 #include <vise/game_call.hpp>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -79,7 +79,7 @@ struct LocalRegionCache {
                 return (e.protect & required_mask) != 0u;
             }
         }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
         if (!platform::has_virtual_query()) {
             // PengVIn before ABI 1.6 has no region query: the guarded access is the check.
             return true;
@@ -110,7 +110,7 @@ bool addr_in_region(uintptr_t addr, size_t bytes, DWORD required_mask) noexcept 
         (addr + bytes) > (kMaxUserAddr + 1u)) {
         return false;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         // PengVIn before ABI 1.6 has no region query: the guarded access is the check.
         return true;
@@ -134,7 +134,7 @@ bool seh_read_cached(uintptr_t addr, T& out, LocalRegionCache& cache) noexcept {
     if (!cache.check(addr, sizeof(T), kReadMask)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(&out, reinterpret_cast<const void*>(addr), sizeof(T));
         return true;
@@ -142,7 +142,7 @@ bool seh_read_cached(uintptr_t addr, T& out, LocalRegionCache& cache) noexcept {
         cache.clear();
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     if (!platform::read(addr, &out, sizeof(T))) {
         cache.clear();
         return false;
@@ -159,14 +159,14 @@ bool seh_read(uintptr_t addr, T& out) noexcept {
     if (!addr_in_region(addr, sizeof(T), kReadMask)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(&out, reinterpret_cast<const void*>(addr), sizeof(T));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::read(addr, &out, sizeof(T));
 #else
     std::memcpy(&out, reinterpret_cast<const void*>(addr), sizeof(T));
@@ -179,14 +179,14 @@ bool seh_write(uintptr_t addr, const T& val) noexcept {
     if (!addr_in_region(addr, sizeof(T), kWriteMask)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(reinterpret_cast<void*>(addr), &val, sizeof(T));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::write(addr, &val, sizeof(T));
 #else
     std::memcpy(reinterpret_cast<void*>(addr), &val, sizeof(T));
@@ -199,7 +199,7 @@ bool match_entry_bytes(uintptr_t base, uintptr_t rva, const uint8_t* expected, s
     if (len == 0u || len > 32u || rva >= 0x0B06D000u) {
         return false;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         // PengVIn before ABI 1.6 has no page-protection query: the executable check comes
         // from the image's own section table (is_exec_rva), first and last byte.
@@ -213,14 +213,14 @@ bool match_entry_bytes(uintptr_t base, uintptr_t rva, const uint8_t* expected, s
         return false;
     }
     uint8_t actual[32]{};
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(actual, reinterpret_cast<const void*>(base + rva), len);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         cache.clear();
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     if (!platform::read(base + rva, actual, len)) {
         cache.clear();
         return false;
@@ -282,9 +282,9 @@ bool seh_resolve_four_wheels(uintptr_t base,
     out_wheels = {};
     alignas(16) vise::NativeHandle veh_copy = veh;
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto resolve_veh =
@@ -331,12 +331,12 @@ bool seh_resolve_four_wheels(uintptr_t base,
             out_wheels[i] = get_wheel(reinterpret_cast<void*>(c32), kFourWheelHierarchyIds[i]);
         }
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         cache.clear();
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         cache.clear();
         return false;
@@ -365,9 +365,9 @@ bool seh_call_height_setters(uintptr_t base,
         return false;
     }
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto set_runtime_h =
@@ -377,11 +377,11 @@ bool seh_call_height_setters(uintptr_t base,
         set_runtime_h(runtime, value);
         set_visual_h(wheel + 0xC00u, visual_total);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return false; });
 #endif
 }
@@ -504,7 +504,7 @@ bool ops_mark_wheel_rig_dirty(void*, uintptr_t wheel) noexcept {
     if (!addr_in_region(flag_addr, 1u, kWriteMask)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         auto* flags = reinterpret_cast<volatile uint8_t*>(flag_addr);
         *flags = static_cast<uint8_t>(*flags | 0x08u);
@@ -512,7 +512,7 @@ bool ops_mark_wheel_rig_dirty(void*, uintptr_t wheel) noexcept {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     // The same read-modify-write through PengVIn's guarded read and write.
     uint8_t flags = 0u;
     if (!platform::read(flag_addr, &flags, 1u)) {

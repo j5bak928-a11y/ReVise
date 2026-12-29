@@ -12,7 +12,7 @@
 #include <cstring>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -363,7 +363,7 @@ private:
 
     void resolve_proc() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (HMODULE core = GetModuleHandleW(L"vise_core.dll")) {
             FARPROC raw = GetProcAddress(core, "vise_core_poll_external_hud_v1");
             if (raw != nullptr) {

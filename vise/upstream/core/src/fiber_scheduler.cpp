@@ -1,6 +1,6 @@
 #include <vise/fiber_scheduler.hpp>
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(VISE_OS_LINUX)
 
 #if defined(_WIN32)
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -10,7 +10,7 @@
 #    define NOMINMAX
 #  endif
 #  include <windows.h>
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
 #  include <vise/fault_guard.hpp>
 #  include <atomic>
 #  include <cstdint>
@@ -29,7 +29,7 @@
 
 namespace vise::core {
 
-#if defined(__linux__)
+#if defined(VISE_OS_LINUX)
 extern "C" {
 static void vise_fiber_linux_trampoline();
 }
@@ -111,7 +111,7 @@ struct FiberSchedulerBridge {
         SwitchToFiber(slot.scheduler->host_fiber_);
     }
 
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
     static constexpr std::size_t kUsableStackBytes = 256u * 1024u;
 
     static void trampoline()
@@ -258,7 +258,7 @@ struct FiberSchedulerBridge {
 #endif
 };
 
-#if defined(__linux__)
+#if defined(VISE_OS_LINUX)
 extern "C" {
 static void vise_fiber_linux_trampoline()
 {
@@ -269,7 +269,7 @@ static void vise_fiber_linux_trampoline()
 
 thread_local FiberScheduler::Slot* FiberSchedulerBridge::active_slot = nullptr;
 
-#if defined(__linux__)
+#if defined(_WIN32) || defined(VISE_OS_LINUX)
 const void* FiberScheduler::running_fiber() noexcept
 {
     return FiberSchedulerBridge::active_slot;

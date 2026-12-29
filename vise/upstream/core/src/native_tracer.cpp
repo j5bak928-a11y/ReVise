@@ -8,7 +8,7 @@
 #include <iterator>
 #include <utility>
 
-#if defined(_WIN64) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
 #  ifndef NOMINMAX
 #    define NOMINMAX
 #  endif
@@ -69,7 +69,7 @@ void write_event(std::ostream& out, const NativeTracer::Event& e, bool json)
     out << (json ? "}\n" : "\n");
 }
 
-#if defined(_WIN64) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
 
 struct TraceRegion {
     uintptr_t begin = 0u;
@@ -106,7 +106,7 @@ __declspec(noinline) bool trace_copy_seh(const void* source, void* out, std::siz
 
 } // namespace
 
-#if defined(_WIN64) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
 
 bool read_native_trace_memory(const void* source, void* out, std::size_t length) noexcept
 {

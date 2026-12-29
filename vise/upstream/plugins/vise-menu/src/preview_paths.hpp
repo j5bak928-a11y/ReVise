@@ -1,5 +1,5 @@
 #pragma once
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include <windows.h>
 #include <string>
 #include "../../runner_paths.hpp"

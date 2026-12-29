@@ -46,6 +46,15 @@ std::size_t VirtualQuery(const void* address, MEMORY_BASIC_INFORMATION* out, std
 
 namespace platform {
 
+// VirtualQuery for a walk over the whole process. On Windows WingVIn looks thousands of regions ahead for every address
+// that is not the title's, minutes for one walk, so Windows itself answers there: the title's own views count as
+// private, as the title sees them, and memory below 128 GiB counts as the title's.
+// (VISE_TEXTURES_TEST_REGIONS: a test whose host makes the regions up, so that one is asked.)
+std::size_t walk_query(std::uintptr_t at, MEMORY_BASIC_INFORMATION* out) noexcept;
+#ifdef _WIN32
+std::size_t windows_query(std::uintptr_t at, MEMORY_BASIC_INFORMATION* out) noexcept;
+#endif
+
 // Null when the host has what the texture runtime needs: memory regions, and the file object
 // the title gets back from a DirectStorage open of a watched file (both mod ABI 1.6). Else why not.
 const char* missing() noexcept;

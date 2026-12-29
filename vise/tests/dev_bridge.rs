@@ -1,5 +1,6 @@
 //! VISE's DevBridge (upstream's HTTP server with port/dev_bridge_platform.cpp) against a fake host
 //! (tests/dev_bridge_host.cpp), over real HTTP on 127.0.0.1.
+#![cfg(unix)]
 
 use std::ffi::{CStr, CString, c_char};
 

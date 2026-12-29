@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 #ifndef WIN32_LEAN_AND_MEAN
 #  define WIN32_LEAN_AND_MEAN
@@ -55,7 +55,7 @@ inline void* atomic_compare_exchange_vtable_slot(void** slot,
                                                  void* exchange,
                                                  void* comparand) noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return InterlockedCompareExchangePointer(
         static_cast<PVOID volatile*>(slot), exchange, comparand);
 #else
@@ -298,7 +298,7 @@ struct VtableHookPair {
     }
 };
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 // Atomic single-slot vtable detour with automatic CAS restoration on uninstall
 // or destruction. Preserves chained third-party hooks instead of clobbering.

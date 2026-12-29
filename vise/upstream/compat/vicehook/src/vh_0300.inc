@@ -256,7 +256,7 @@ bool parse_alert_buttons(const char* buttons, std::vector<std::string>& out)
 
 bool invoke_pause_row_cb(VhPauseRowFn fn, int id, void* ctx) noexcept
 {
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
         fn(id, ctx);
         return true;
@@ -273,7 +273,7 @@ bool invoke_pause_row_cb(VhPauseRowFn fn, int id, void* ctx) noexcept
 
 bool invoke_settings_row_cb(VhSettingsRowFn fn, int id, void* ctx) noexcept
 {
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
         fn(id, ctx);
         return true;

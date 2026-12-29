@@ -38,7 +38,7 @@ inline constexpr const char* interaction_text_native_name = "VISE::_SET_INTERACT
 inline constexpr uint32_t interaction_text_native_args = 2u;
 inline constexpr std::size_t interaction_text_max = 255u; // bytes, without the NUL
 
-#if !defined(_WIN32) && (defined(__x86_64__) || defined(__amd64__))
+#if !defined(VISE_OS_WINDOWS) && (defined(__x86_64__) || defined(__amd64__))
 #    define VISE_ITEXT_GAME_CALL __attribute__((ms_abi))
 #else
 #    define VISE_ITEXT_GAME_CALL

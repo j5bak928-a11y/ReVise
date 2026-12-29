@@ -25,7 +25,40 @@ fn collect_cpp(dir: &Path, skip: &[&str]) -> Vec<PathBuf> {
     out
 }
 
+/// Test hosts written against Linux signals, sockets and stacks; Windows has tests/windows_guards_host.cpp.
+const LINUX_ONLY: [&str; 3] =
+    ["libvise_dev_bridge_test.a", "libvise_fault_guard_test.a", "libvise_fiber_scheduler_teb_test.a"];
+
+fn windows() -> bool {
+    std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows")
+}
+
+/// The system libraries the C++ side needs. Static on Windows: the package is one file.
+fn system_libs() -> Vec<String> {
+    let names: &[&str] = if windows() {
+        &["-Wl,-Bstatic", "-lc++", "-lc++abi", "-lunwind", "-lwinpthread", "-Wl,-Bdynamic", "-lbcrypt", "-lws2_32", "-lole32", "-luser32", "-limm32", "-lshell32"]
+    } else {
+        &["-lstdc++", "-lm", "-ldl", "-lpthread", "-Wl,-z,defs"]
+    };
+    names.iter().map(|s| (*s).to_owned()).collect()
+}
+
 fn base_cpp(std_ver: &str) -> cc::Build {
+    let mut b = library_cpp(std_ver);
+    if windows() {
+        // WingVIn: ../wingvin/include answers the POSIX calls; structured exceptions need ms-extensions.
+        let shim = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../wingvin/include");
+        b.include(&shim)
+            .flag("-include")
+            .flag(shim.join("wingvin_port.h").display().to_string())
+            .flag("-fms-extensions")
+            .define("NOMINMAX", None);
+    }
+    b
+}
+
+/// Without WingVIn's POSIX layer: Luau and Dear ImGui know Windows themselves.
+fn library_cpp(std_ver: &str) -> cc::Build {
     let mut b = cc::Build::new();
     b.cpp(true)
         .std(std_ver)
@@ -106,6 +139,16 @@ fn main() {
     println!("cargo::rerun-if-changed=port");
     println!("cargo::rerun-if-changed=upstream");
 
+    let shim_objs = if windows() {
+        println!("cargo::rerun-if-changed=../wingvin");
+        base_cpp("c++20")
+            .file(root.join("../wingvin/src/posix.cpp"))
+            .file(root.join("../wingvin/src/plugins.cpp"))
+            .compile_intermediates()
+    } else {
+        Vec::new()
+    };
+
     // 1. Luau 0.748 (Common, Ast, Bytecode, Compiler, VM)
     let mut luau_files = Vec::new();
     for sub in ["Common", "Ast", "Bytecode", "Compiler", "VM"] {
@@ -114,7 +157,7 @@ fn main() {
             luau_files.extend(collect_cpp(&src_dir, &[]));
         }
     }
-    let mut luau_b = base_cpp("c++17");
+    let mut luau_b = library_cpp("c++17");
     for sub in ["Common", "Ast", "Bytecode", "Compiler", "VM"] {
         luau_b.include(luau_root.join(sub).join("include"));
     }
@@ -260,7 +303,7 @@ fn main() {
     let menu = root.join("upstream/plugins/vise-menu/src");
     let port = root.join("port");
     println!("cargo::rerun-if-changed=third_party/imgui");
-    let imgui_objs = base_cpp("c++20")
+    let imgui_objs = library_cpp("c++20")
         .include(&imgui)
         .files(["imgui.cpp", "imgui_draw.cpp", "imgui_tables.cpp", "imgui_widgets.cpp"]
             .map(|name| imgui.join(name)))
@@ -330,18 +373,20 @@ fn main() {
             .unwrap_or_else(|| panic!("no {stem} object"))
             .clone()
     };
-    base_cpp("c++20")
-        .include(&pengvin_mod_inc)
-        .include(&core_inc)
-        .include(&vise_sdk_090_inc)
-        .include(&vise_sdk_inc)
-        .include(&port)
-        .file(root.join("tests/dev_bridge_host.cpp"))
-        .objects(&dev_bridge_objs)
-        .object(core_obj("-dev_bridge"))
-        .object(core_obj("-log_history"))
-        .object(core_obj("-social_feed"))
-        .compile("vise_dev_bridge_test");
+    if !windows() {
+        base_cpp("c++20")
+            .include(&pengvin_mod_inc)
+            .include(&core_inc)
+            .include(&vise_sdk_090_inc)
+            .include(&vise_sdk_inc)
+            .include(&port)
+            .file(root.join("tests/dev_bridge_host.cpp"))
+            .objects(&dev_bridge_objs)
+            .object(core_obj("-dev_bridge"))
+            .object(core_obj("-log_history"))
+            .object(core_obj("-social_feed"))
+            .compile("vise_dev_bridge_test");
+    }
     // The clothing natives' hook links and Windows calls, for tests/native_clothing.rs, and the
     // title's own code under the port's byte checks (port/title_code.hpp, port/story_flow_code.hpp).
     println!("cargo::rerun-if-changed=tests/native_clothing_host.cpp");
@@ -413,6 +458,7 @@ fn main() {
         .define("pengvin_vise_host", "vise_textures_test_host")
         .define("vise_plugin_init", "vise_textures_plugin_init")
         .define("vise_plugin_shutdown", "vise_textures_plugin_shutdown")
+        .define("VISE_TEXTURES_TEST_REGIONS", None)
         .files(&tex_support)
         .file(textures_plugin_src.join("plugin_entry.cpp"))
         .file(root.join("tests/textures_reload_host.cpp"))
@@ -426,9 +472,11 @@ fn main() {
         out.join("libvise_phone_social_test.a").display().to_string(),
         out.join("libvise_vfs_call_hook_test.a").display().to_string(),
         "-Wl,--no-whole-archive".to_owned(),
-        "-lstdc++".to_owned(),
-        "-lpthread".to_owned(),
-    ] {
+    ]
+    .into_iter()
+    .filter(|arg| !(windows() && LINUX_ONLY.iter().any(|name| arg.ends_with(name))))
+    .chain(system_libs())
+    {
         println!("cargo::rustc-link-arg-tests={arg}");
     }
 
@@ -438,6 +486,7 @@ fn main() {
     println!("cargo::rerun-if-changed=tests/qol_tests.cpp");
     println!("cargo::rerun-if-changed=tests/hud_replay_tests.cpp");
     println!("cargo::rerun-if-changed=tests/story_observer_tests.cpp");
+    println!("cargo::rerun-if-changed=tests/script_stand_in_tests.cpp");
     println!("cargo::rerun-if-changed=tests/vehicle_parts_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_pad_nav_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_starter_script_tests.cpp");
@@ -463,6 +512,8 @@ fn main() {
         .file(root.join("tests/hud_replay_tests.cpp"))
         // tests/story_observer.rs: per-frame deduplication of Story Flow script-observer probes.
         .file(root.join("tests/story_observer_tests.cpp"))
+        // tests/script_stand_in.rs: which script of the title the work runs in.
+        .file(root.join("tests/script_stand_in_tests.cpp"))
         // tests/vehicle_parts.rs: ViceHook vehicle_parts_snapshot bounds and null size query.
         .file(root.join("tests/vehicle_parts_tests.cpp"))
         .objects(&menu_test_objs)
@@ -471,9 +522,11 @@ fn main() {
         "-Wl,--whole-archive".to_owned(),
         out.join("libvise_cpp_unit_tests.a").display().to_string(),
         "-Wl,--no-whole-archive".to_owned(),
-        "-lstdc++".to_owned(),
-        "-lpthread".to_owned(),
-    ] {
+    ]
+    .into_iter()
+    .filter(|arg| !(windows() && LINUX_ONLY.iter().any(|name| arg.ends_with(name))))
+    .chain(system_libs())
+    {
         println!("cargo::rustc-link-arg-tests={arg}");
     }
 
@@ -523,15 +576,17 @@ fn main() {
     // 8f. tests/fault_guard.rs: port/host_faults.cpp, against a stand-in for the host and its handler.
     //     The guard itself is the one in the weapon test's archive; FiberScheduler comes from 8h.
     println!("cargo::rerun-if-changed=tests/fault_guard_host.cpp");
-    base_cpp("c++20")
-        .include(&core_inc)
-        .include(&vise_sdk_090_inc)
-        .include(&vise_sdk_inc)
-        .include(&pengvin_mod_inc)
-        .include(&port)
-        .file(root.join("tests/fault_guard_host.cpp"))
-        .file(root.join("port/host_faults.cpp"))
-        .compile("vise_fault_guard_test");
+    if !windows() {
+        base_cpp("c++20")
+            .include(&core_inc)
+            .include(&vise_sdk_090_inc)
+            .include(&vise_sdk_inc)
+            .include(&pengvin_mod_inc)
+            .include(&port)
+            .file(root.join("tests/fault_guard_host.cpp"))
+            .file(root.join("port/host_faults.cpp"))
+            .compile("vise_fault_guard_test");
+    }
     // 8g. tests/modshop_odr.rs: verifies ModShopRegistry layout matches between core_objs and
     //     external translation units (guards against PENGVIN_NATIVE ODR heap overflow).
     println!("cargo::rerun-if-changed=tests/modshop_odr_host.cpp");
@@ -547,15 +602,31 @@ fn main() {
     // 8h. tests/fiber_scheduler_teb.rs: verifies FiberScheduler swaps Win64 TEB stack bounds on
     //     Linux x86_64 across yield, resume, finish, and caught exceptions.
     println!("cargo::rerun-if-changed=tests/fiber_scheduler_teb_host.cpp");
-    base_cpp("c++20")
-        .include(&core_inc)
-        .include(&vise_sdk_090_inc)
-        .include(&vise_sdk_inc)
-        .file(root.join("tests/fiber_scheduler_teb_host.cpp"))
-        .object(core_obj("-fiber_scheduler"))
-        .compile("vise_fiber_scheduler_teb_test");
+    if !windows() {
+        base_cpp("c++20")
+            .include(&core_inc)
+            .include(&vise_sdk_090_inc)
+            .include(&vise_sdk_inc)
+            .file(root.join("tests/fiber_scheduler_teb_host.cpp"))
+            .object(core_obj("-fiber_scheduler"))
+            .compile("vise_fiber_scheduler_teb_test");
+    }
+    if windows() {
+        println!("cargo::rerun-if-changed=tests/windows_guards_host.cpp");
+        base_cpp("c++20")
+            .include(&core_inc)
+            .include(&luau_plugin_src)
+            .include(&vise_sdk_090_inc)
+            .include(&vise_sdk_inc)
+            .file(root.join("tests/windows_guards_host.cpp"))
+            .file(luau_plugin_src.join("guarded_read.cpp"))
+            .object(core_obj("-fiber_scheduler"))
+            .objects(&shim_objs)
+            .compile("vise_windows_guards_test");
+    }
     for arg in [
         "-Wl,--whole-archive".to_owned(),
+        if windows() { out.join("libvise_windows_guards_test.a").display().to_string() } else { "-Wl,--whole-archive".to_owned() },
         out.join("libvise_fault_guard_test.a").display().to_string(),
         out.join("libvise_modshop_odr_test.a").display().to_string(),
         out.join("libvise_fiber_scheduler_teb_test.a").display().to_string(),
@@ -563,9 +634,11 @@ fn main() {
         out.join("libvise_map_sprite_lookup_test.a").display().to_string(),
         out.join("libvise_phone_folder_test.a").display().to_string(),
         "-Wl,--no-whole-archive".to_owned(),
-        "-lstdc++".to_owned(),
-        "-lpthread".to_owned(),
-    ] {
+    ]
+    .into_iter()
+    .filter(|arg| !(windows() && LINUX_ONLY.iter().any(|name| arg.ends_with(name))))
+    .chain(system_libs())
+    {
         println!("cargo::rustc-link-arg-tests={arg}");
     }
 
@@ -639,6 +712,7 @@ fn main() {
         .file(root.join("port/unicode_rasterizer_platform.cpp"))
         .file(root.join("port/update_reminder_platform.cpp"))
         .file(root.join("port/qol_platform.cpp"))
+        .objects(&shim_objs)
         .objects(dev_bridge_objs)
         .objects(weapon_bridge_objs)
         .objects(imgui_objs)
@@ -660,12 +734,10 @@ fn main() {
         "-Wl,--whole-archive".to_owned(),
         archive.display().to_string(),
         "-Wl,--no-whole-archive".to_owned(),
-        "-lstdc++".to_owned(),
-        "-lm".to_owned(),
-        "-ldl".to_owned(),
-        "-lpthread".to_owned(),
-        "-Wl,-z,defs".to_owned(),
-    ] {
+    ]
+    .into_iter()
+    .chain(system_libs())
+    {
         println!("cargo::rustc-cdylib-link-arg={arg}");
     }
 }

@@ -35,13 +35,13 @@ std::string VehicleShopVisits::take(uint64_t now_ms, bool wanted)
 
 } // namespace vise::core
 
-#if (defined(_WIN32) && defined(_MSC_VER) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
 #include <vise/game_call.hpp>
 #include <vise/native_items.hpp>
 #include <vise/vehicle_mod_shop.hpp>
 #include "native_clothing_memory.hpp"
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
@@ -56,7 +56,7 @@ namespace {
 
 inline uint64_t shop_now_ms() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return ::GetTickCount64();
 #else
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(

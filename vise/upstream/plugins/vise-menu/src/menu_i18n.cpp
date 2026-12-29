@@ -13,7 +13,7 @@
 #include <system_error>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -29,7 +29,7 @@ namespace vise_menu {
 
 namespace {
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 void i18n_module_anchor() noexcept {}
 
 std::filesystem::path query_self_module_dir() {
@@ -2499,7 +2499,7 @@ std::string to_upper_latin(std::string_view text) {
 }
 
 std::filesystem::path resolve_default_locales_dir() {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto mod_dir = query_self_module_dir();
     if (!mod_dir.empty()) {
         return mod_dir / L"locales";

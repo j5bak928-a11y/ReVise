@@ -5,7 +5,7 @@
 // structured exceptions, ToUnicodeEx) are the functions in vise::compat::vh_platform.
 #pragma once
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 
 #include <vicehook/main.h>
 #include <vise/compat/vicehook_v020.h>
@@ -293,10 +293,6 @@ inline uint64_t GetTickCount64() noexcept
                                      std::chrono::steady_clock::now().time_since_epoch())
                                      .count());
 }
-inline std::size_t strnlen_s(const char* text, std::size_t max) noexcept
-{
-    return text ? ::strnlen(text, max) : 0u;
-}
 inline void Sleep(DWORD ms) noexcept
 {
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
@@ -313,13 +309,15 @@ inline BOOL IsThreadAFiber() noexcept
 {
     return GetCurrentFiber() != nullptr ? TRUE : FALSE;
 }
-inline UINT GetPrivateProfileIntW(const wchar_t* section, const wchar_t* key, int fallback, const char* file)
+template <typename PathChar>
+inline UINT GetPrivateProfileIntW(const wchar_t* section, const wchar_t* key, int fallback, const PathChar* file)
 {
     return vise::compat::vh_platform::ini_get_int(file ? std::filesystem::path(file) : std::filesystem::path{},
                                                   section, key, fallback);
 }
+template <typename PathChar>
 inline BOOL WritePrivateProfileStringW(const wchar_t* section, const wchar_t* key, const wchar_t* value,
-                                       const char* file)
+                                       const PathChar* file)
 {
     return file && vise::compat::vh_platform::ini_set(file, section, key, value) ? TRUE : FALSE;
 }
@@ -351,13 +349,6 @@ inline int CompareStringOrdinal(const wchar_t* a, int alen, const wchar_t* b, in
 {
     return vise::compat::vh_platform::compare_string_ordinal(a, alen, b, blen, ignore_case);
 }
-inline int _wtoi(const wchar_t* s) noexcept
-{
-    if (!s)
-        return 0;
-    return static_cast<int>(std::wcstol(s, nullptr, 10));
-}
-
 inline DWORD GetEnvironmentVariableW(const wchar_t* name, wchar_t* out, DWORD cap) noexcept
 {
     return vise::compat::vh_platform::get_env_wide(name, out, cap);

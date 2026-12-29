@@ -13811,7 +13811,7 @@ void test_handling_submenu_and_i18n_ui_rendering() {
     {
         trainer.set_wardrobe_show_all_genders(true);
         trainer.set_ped_show_all_models(true);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         char* report_path = nullptr;
         size_t path_size = 0;
         _dupenv_s(&report_path, &path_size, "VISE_ZH_AUDIT");

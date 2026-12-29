@@ -26,7 +26,9 @@ use pengvin_mod::overlay::Overlay;
 use pengvin_mod::{Host, LogLevel, NativeMod, Utf8, declare_mod};
 use script_sync::ScriptSync;
 use texture_staging::TextureStage;
-use vise_bridge::{TOPIC_READY, TOPIC_REGISTER_PLUGIN, TOPIC_REGISTER_SCRIPTS, TOPIC_REGISTER_VFS};
+use vise_bridge::{
+    TOPIC_READY, TOPIC_REGISTER_NATIVES, TOPIC_REGISTER_PLUGIN, TOPIC_REGISTER_SCRIPTS, TOPIC_REGISTER_VFS,
+};
 
 const TOPIC_GAMEUI_READY: &str = "vise.gameui.ready";
 const TOPIC_GAMEUI_QUERY: &str = "vise.gameui.query";
@@ -56,6 +58,7 @@ unsafe extern "C" {
         detach_ptr: usize,
         on_load_ptr: usize,
     );
+    fn pengvin_vise_register_native_folder(name: *const std::ffi::c_char, dir: *const std::ffi::c_char);
     fn pengvin_vise_register_vk_provider(fn_ptr: usize);
     fn pengvin_vise_toggle_menu();
     fn pengvin_vise_set_menu_toggle_action_id(id: ActionId);
@@ -393,6 +396,14 @@ impl ViseMod {
             TOPIC_REGISTER_SCRIPTS => {
                 if let Some(dir) = val.get("dir").and_then(|v| v.as_str()) {
                     self.sync_scripts_dir(Path::new(dir));
+                }
+            }
+            TOPIC_REGISTER_NATIVES => {
+                if let (Some(name), Some(dir)) =
+                    (val.get("name").and_then(|v| v.as_str()), val.get("dir").and_then(|v| v.as_str()))
+                    && let (Ok(cname), Ok(cdir)) = (CString::new(name), CString::new(dir))
+                {
+                    unsafe { pengvin_vise_register_native_folder(cname.as_ptr(), cdir.as_ptr()) };
                 }
             }
             TOPIC_REGISTER_VFS => {
@@ -742,6 +753,7 @@ impl NativeMod for ViseMod {
         for topic in [
             TOPIC_REGISTER_PLUGIN,
             TOPIC_REGISTER_SCRIPTS,
+            TOPIC_REGISTER_NATIVES,
             TOPIC_REGISTER_VFS,
             TOPIC_GAMEUI_QUERY,
             TOPIC_REGISTER_VK_PROVIDER,

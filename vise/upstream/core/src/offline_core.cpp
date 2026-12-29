@@ -2393,7 +2393,7 @@ vise_status_t VISE_CALL Core::Plugin::query(void* ctx, vise_str_view_t name, int
     const bool active = plugin.state_ == State::starting || plugin.state_ == State::running;
     const std::string_view capability =
         name.data ? std::string_view(name.data, name.len) : std::string_view{};
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     constexpr bool fibers_supported = true;
 #else
     constexpr bool fibers_supported = false;

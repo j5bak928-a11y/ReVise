@@ -4,7 +4,7 @@
 #include "readable_regions.hpp"
 #include <vector>
 
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
 #  define VISE_VFS_STREAM_WIN64 1
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -15,7 +15,7 @@
 #  include <Windows.h>
 #  include <vise/call_hook.hpp>
 #  include "hook_memory.hpp"
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(VISE_OS_PENGVIN) && defined(__x86_64__)
 // PengVIn port: the same live hook, with the Windows calls in vfs_platform.hpp.
 #  define VISE_VFS_STREAM_WIN64 1
 #  include "vfs_platform.hpp"
@@ -148,7 +148,7 @@ using RequestPermanentMapTypesFn = void (VISE_GAME_CALL *)(MapTypesRequestLookup
                                              const uint32_t* stream_index,
                                              const uint16_t* request_flags);
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 namespace hook_memory = vise::core::hook_memory;
 #endif
 constexpr std::size_t kStreamJumpSize = 5u;
@@ -160,7 +160,7 @@ struct StreamHookState {
     std::atomic<uint32_t> in_flight{0u};
     uintptr_t game_base = 0u;
     uint8_t* patch_addr = nullptr;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     uint64_t detour_handle = 0u; // PengVIn: the detour chain link
 #endif
     std::array<uint8_t, kStreamJumpSize> jump{};
@@ -232,7 +232,7 @@ constexpr uintptr_t kRvaRegisterDependencies = 0x0518C3E0u;
 using GetHandleFn = void (VISE_GAME_CALL *)(uint32_t*, uint32_t);
 using RegisterDependenciesFn = void (VISE_GAME_CALL *)(uint32_t, uint32_t, void*);
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 vise::core::CallHook g_dependency_hook;
 #else
 platform::CallHook g_dependency_hook; // PengVIn: the same hook through the host's code patches
@@ -269,21 +269,21 @@ bool seh_read_object_handle(uint32_t str_index, uint32_t* out_handle) noexcept {
     if (original == nullptr) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         uint32_t handle = 0u;
         original(&handle, str_index);
         *out_handle = handle;
         return (handle >> 16u) != 0u;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_handle = 0u;
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_handle = 0u;
         return false;
@@ -298,17 +298,17 @@ void seh_register_stock_dependencies(uintptr_t game_base,
     if (game_base == 0u || stock_collection == nullptr) {
         return;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     (void)platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto register_deps = addr_to_fn<RegisterDependenciesFn>(game_base + kRvaRegisterDependencies);
         register_deps(assigned_str_idx, stock_handle, stock_collection);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
         return true;
     }, []() noexcept { return false; });
 #endif
@@ -319,7 +319,7 @@ void seh_register_stock_dependencies(uintptr_t game_base,
 ReadableRegions g_readable_regions;
 
 RegionAnswer query_region(uintptr_t addr) noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     return platform::query_region(addr);
 #else
     MEMORY_BASIC_INFORMATION mbi{};
@@ -333,7 +333,7 @@ RegionAnswer query_region(uintptr_t addr) noexcept {
 }
 
 bool is_readable_region(uintptr_t addr, size_t bytes) noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     return g_readable_regions.check(addr, bytes, platform::tick_ms(), query_region);
 #else
     return g_readable_regions.check(addr, bytes, GetTickCount64(), query_region);
@@ -344,7 +344,7 @@ bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
     if (!is_readable_region(addr, len)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
         return true;
@@ -352,7 +352,7 @@ bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
         g_readable_regions.forget();
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     if (platform::read(addr, dst, len)) {
         return true;
     }
@@ -384,7 +384,7 @@ bool safe_read_u32(uintptr_t addr, uint32_t& out) noexcept {
     return safe_read_bytes(addr, &out, sizeof(out));
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // The trampoline pushes nonvolatile registers before resuming the original
 // prologue. Register unwind codes for the instructions executed in this block.
 struct StreamTrampoline {
@@ -471,9 +471,9 @@ bool seh_bind_raw_file(void* raw_streamer,
         return false;
     }
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const uint16_t raw_idx = fn_get_entry_idx(raw_streamer, local_utf8_path);
@@ -490,13 +490,13 @@ bool seh_bind_raw_file(void* raw_streamer,
         out_meta->hash64 = fn_get_hash64(raw_streamer, raw_handle);
         out_meta->is_resource = (fn_is_resource(raw_streamer, raw_handle) != 0u);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_raw_idx = kInvalidRawEntryIndex;
         *out_meta = StreamAssetMeta{};
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_raw_idx = kInvalidRawEntryIndex;
         *out_meta = StreamAssetMeta{};
@@ -524,9 +524,9 @@ bool seh_query_collection_asset(GetCollectionFn fn_get_collection,
         return false;
     }
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         void* col = fn_get_collection(reinterpret_cast<void*>(reg_addr), handle);
@@ -576,12 +576,12 @@ bool seh_query_collection_asset(GetCollectionFn fn_get_collection,
             *out_collection = col;
         }
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_meta = StreamAssetMeta{};
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_meta = StreamAssetMeta{};
         return false;
@@ -602,9 +602,9 @@ bool seh_find_existing_slot(GetStreamingModuleFn fn_get_module,
         return false;
     }
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         void* mod = fn_get_module(file_type_id);
@@ -647,13 +647,13 @@ bool seh_find_existing_slot(GetStreamingModuleFn fn_get_module,
             *out_str_index = str_index;
         }
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_local_idx = kInvalidLocalSlot;
         *out_str_index = kInvalidStrIndex;
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_local_idx = kInvalidLocalSlot;
         *out_str_index = kInvalidStrIndex;
@@ -669,19 +669,19 @@ bool seh_check_is_loaded(IsLoadedFn fn_is_loaded,
     if (fn_is_loaded == nullptr) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         *out_loaded = (fn_is_loaded(str_index) != 0u);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_loaded = true;
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_loaded = true;
         return false;
@@ -696,21 +696,21 @@ bool seh_register_addon(RegisterStreamingFileFn fn_original_register,
     if (fn_original_register == nullptr) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         uint32_t str_idx = kInvalidStrIndex;
         (void)fn_original_register(&str_idx, raw_handle);
         *out_str_index = str_idx;
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_str_index = kInvalidStrIndex;
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_str_index = kInvalidStrIndex;
         return false;
@@ -721,9 +721,9 @@ bool seh_register_addon(RegisterStreamingFileFn fn_original_register,
 MapTypesRequestDetail seh_request_map_types(uintptr_t base, GetStreamingModuleFn get_module,
                                             uint32_t str_index) noexcept {
     MapTypesRequestDetail out{};
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<MapTypesRequestDetail>([&]() noexcept -> MapTypesRequestDetail {
 #endif
         uintptr_t manager = 0u;
@@ -806,7 +806,7 @@ MapTypesRequestDetail seh_request_map_types(uintptr_t base, GetStreamingModuleFn
                       "failed to request the registered MapTypesStore resource: unexpected insert state %u",
                       static_cast<unsigned>(lookup.inserted));
         return out;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out.result = MapTypesRequestResult::Failed;
         std::snprintf(out.detail, sizeof(out.detail),
@@ -814,7 +814,7 @@ MapTypesRequestDetail seh_request_map_types(uintptr_t base, GetStreamingModuleFn
                       static_cast<unsigned>(str_index));
         return out;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [str_index]() noexcept {
         MapTypesRequestDetail failed{};
         failed.result = MapTypesRequestResult::Failed;
@@ -847,20 +847,20 @@ bool seh_replace_object_handle(SetObjectHandleFn fn_set_handle,
     if (fn_set_handle == nullptr || fn_set_resource == nullptr) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         uint32_t idx_copy = str_index;
         fn_set_handle(&idx_copy, raw_handle);
         fn_set_resource(str_index, is_resource);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return false; });
 #endif
 }
@@ -920,7 +920,7 @@ std::size_t bind_pending_entries_live(StreamIndex* index,
 
             uint16_t raw_idx = kInvalidRawEntryIndex;
             StreamAssetMeta meta{};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
             const std::string raw_path = raw_streamer_path_for_local_file(entry.local_utf8_path);
             const bool via_xg = (raw_path != entry.local_utf8_path);
 #else
@@ -1154,7 +1154,7 @@ uint32_t* VISE_GAME_CALL register_streaming_file_detour(uint32_t* out_str_index,
 } // namespace
 
 bool register_startup_fragments_1021(uintptr_t image, void* provider) noexcept {
-#if VISE_VFS_STREAM_WIN64 && defined(_WIN32) // PengVIn: private Windows startup probe
+#if VISE_VFS_STREAM_WIN64 && defined(VISE_OS_WINDOWS) // PengVIn: private Windows startup probe
     // Owner-thread only, after the provider's outer mount lock has been released.
     void* raw = nullptr;
     uintptr_t table = 0;
@@ -1253,7 +1253,7 @@ StreamHookInstallResult StreamHook::install(uintptr_t base,
     set_detail_msg(out_detail, "Win64 host required for live RAGE9 RawStreamer/RegisterStreamingFile hook");
     return StreamHookInstallResult::UnsupportedPlatform;
 #else
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::live()) {
         set_detail_msg(out_detail, platform::missing_reason());
         return StreamHookInstallResult::UnsupportedPlatform;
@@ -1302,7 +1302,7 @@ StreamHookInstallResult StreamHook::install(uintptr_t base,
         return StreamHookInstallResult::PatchBusy;
     }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn: the function joins PengVIn's detour chain, checked against the same 16 bytes.
     // PengVIn builds the trampoline and its unwind data. Callers that reach the detour wait on
     // admission, which this holds until the original below is published.
@@ -1313,9 +1313,10 @@ StreamHookInstallResult StreamHook::install(uintptr_t base,
         &g_stream_hook.detour_handle);
     if (status != PENGVIN_HOOK_OK || original == 0u) {
         set_detail_msg(out_detail, platform::detour_status_name(status));
-        return platform::detour_busy(status)              ? StreamHookInstallResult::PatchBusy
+        // Near memory can be refused for a moment while the title starts, so that is tried again as well.
+        return platform::detour_busy(status) || status == PENGVIN_HOOK_NO_MEMORY
+                   ? StreamHookInstallResult::PatchBusy
                : platform::detour_bytes_differ(status)     ? StreamHookInstallResult::PrologueMismatch
-               : status == PENGVIN_HOOK_NO_MEMORY          ? StreamHookInstallResult::TrampolineAllocFailed
                                                            : StreamHookInstallResult::ProtectFailed;
     }
     g_stream_hook.trampoline.store(reinterpret_cast<void*>(original), std::memory_order_release);
@@ -1633,7 +1634,7 @@ bool StreamHook::uninstall() noexcept {
         slot.store(0u, std::memory_order_release);
     }
     if (g_stream_hook.patch_addr != nullptr) {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
         // PengVIn: unlinking never fails for a live link, and the original stays callable.
         if (platform::remove_detour(g_stream_hook.detour_handle)) {
             g_stream_hook.patch_addr = nullptr;

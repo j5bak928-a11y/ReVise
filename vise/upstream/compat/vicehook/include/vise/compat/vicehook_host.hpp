@@ -17,13 +17,13 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  include <tlhelp32.h>
 #endif
 
 namespace vise::compat {
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // Keep a reference through plugin loading, including delayed imports. Never
 // initialize or shut down a provider owned by another loader.
 class LoadedViceHook {
@@ -134,7 +134,7 @@ private:
 
 inline bool is_external_vicehook_loaded_in_process() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto kind = LoadedViceHook{}.probe();
     return kind == LoadedViceHook::Kind::upstream || kind == LoadedViceHook::Kind::incompatible;
 #else

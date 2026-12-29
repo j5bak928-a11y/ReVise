@@ -4,7 +4,7 @@
 // `using namespace vise_menu::win32;`.
 #pragma once
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 
 #include <cstddef>
 #include <cstdint>

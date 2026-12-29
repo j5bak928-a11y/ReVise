@@ -2,7 +2,7 @@
 #include "xml_patch_store.hpp"
 #include "../../scarlett_image.hpp"
 
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
 #  define VISE_VFS_WIN64 1
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
@@ -12,7 +12,7 @@
 #  endif
 #  include <Windows.h>
 #  include "hook_memory.hpp"
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(VISE_OS_PENGVIN) && defined(__x86_64__)
 // PengVIn port: the same live hook, with the Windows calls in vfs_platform.hpp.
 #  define VISE_VFS_WIN64 1
 #  include "vfs_platform.hpp"
@@ -74,7 +74,7 @@ constexpr std::array<uint8_t, 16u> kExpectedGetDeviceThunk = {
 
 using GetDeviceFn = FiDeviceObject* (VISE_GAME_CALL *)(const char* filename, uint8_t read_only);
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 namespace hook_memory = vise::core::hook_memory;
 #endif
 constexpr std::size_t kDeviceJumpSize = 5u;
@@ -88,7 +88,7 @@ struct HookState {
     std::mutex lifecycle_mutex{};
     std::atomic<uint32_t> state{kHookClosedBit};
     uint8_t* patch_addr = nullptr;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     uint64_t detour_handle = 0u; // PengVIn: the detour chain link
 #endif
     std::atomic<GetDeviceFn> original_body{nullptr};
@@ -259,7 +259,7 @@ bool is_readable_region(uintptr_t addr, size_t bytes) noexcept {
     if (addr == 0u || bytes == 0u || addr > std::numeric_limits<uintptr_t>::max() - bytes) {
         return false;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     const RegionAnswer region = platform::query_region(addr);
     return region.readable && (addr + bytes) <= region.end;
 #else
@@ -279,14 +279,14 @@ bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
     if (!is_readable_region(addr, len)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::read(addr, dst, len);
 #else
     std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
@@ -370,7 +370,7 @@ HookInstallResult FiDeviceHook::install(uintptr_t base,
     set_detail(out_detail, "Win64 host required for live RAGE9 fiDevice hook");
     return HookInstallResult::UnsupportedPlatform;
 #else
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::live()) {
         set_detail(out_detail, platform::missing_reason());
         return HookInstallResult::UnsupportedPlatform;
@@ -424,7 +424,7 @@ HookInstallResult FiDeviceHook::install(uintptr_t base,
         return HookInstallResult::PatchBusy;
     }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     hook_memory::ExecutableBlock relay(thunk_addr);
     int32_t displacement = 0;
     if (relay.data() == nullptr ||
@@ -450,7 +450,7 @@ HookInstallResult FiDeviceHook::install(uintptr_t base,
         return HookInstallResult::LocalDeviceNotReady;
     }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn: the thunk joins PengVIn's detour chain. All 16 bytes (jmp + 11 int3 padding bytes)
     // were verified above; pass only the 5-byte `jmp rel32` instruction to PengVIn's prologue
     // relocator so it does not reject the trailing `0xCC` padding bytes as unmovable instructions.
@@ -510,7 +510,7 @@ bool FiDeviceHook::uninstall() noexcept {
     }
     g_hook.patch_store.store(nullptr, std::memory_order_release);
     g_hook.state.fetch_or(kHookClosedBit, std::memory_order_acq_rel);
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn: unlinking never fails for a live link, and the chain's original stays callable.
     const bool restored = platform::remove_detour(g_hook.detour_handle);
 #else

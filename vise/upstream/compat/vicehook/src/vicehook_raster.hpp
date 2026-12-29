@@ -12,7 +12,7 @@
 
 #include "compat_overlay.hpp"
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef NOMINMAX
 #  define NOMINMAX
 #endif
@@ -84,7 +84,7 @@ public:
     ~ViceHookRaster();
 
     // Only live hosts with a foreground window provider allow desktop fallback.
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     using ForegroundFn = HWND (WINAPI*)();
 #else
     using ForegroundFn = HWND (*)();

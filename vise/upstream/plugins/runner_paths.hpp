@@ -48,7 +48,7 @@ inline std::filesystem::path read_game_dir_txt(const std::filesystem::path& file
 
 } // namespace vise::launcher
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include "vodka_paths.hpp"
 
 namespace vise::launcher {

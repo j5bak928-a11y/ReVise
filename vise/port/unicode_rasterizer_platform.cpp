@@ -46,41 +46,17 @@ ScriptKind classify_script(uint32_t cp) noexcept
 }
 
 constexpr const char* kSystemLatinFonts[] = {
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-    "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
 };
 
 constexpr const char* kSystemCjkFonts[] = {
-    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/adobe-source-han-sans-cn/SourceHanSansCN-Regular.otf",
-    "/usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf",
-    "/usr/share/fonts/adobe-source-han-sans/SourceHanSans.ttc",
-    "/usr/share/fonts/opentype/source-han-sans/SourceHanSans-Regular.ttc",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/simsun.ttc",
 };
 
 constexpr const char* kSystemKoreanFonts[] = {
-    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/truetype/NotoSansCJK-Regular.ttc",
-    "/usr/share/fonts/adobe-source-han-sans-kr/SourceHanSansKR-Regular.otf",
-    "/usr/share/fonts/adobe-source-han-sans/SourceHanSansKR-Regular.otf",
-    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-    "/usr/share/fonts/naver-nanum-gothic-fonts/NanumGothic.ttf",
-    "/usr/share/fonts/nanum/NanumGothic.ttf",
-    "/usr/share/fonts/TTF/NanumGothic.ttf",
-    "/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf",
-    "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "C:/Windows/Fonts/malgun.ttf",
 };
 
 constexpr const char* kCjkFamilies[] = {

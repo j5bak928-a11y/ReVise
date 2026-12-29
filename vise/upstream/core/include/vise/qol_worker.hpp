@@ -26,7 +26,7 @@ public:
     void stop() noexcept;
 
 private:
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     std::atomic<bool> stop_flag_{false};
     std::atomic<bool> gameplay_started_{false};
     std::atomic<bool> hide_cursor_{false};

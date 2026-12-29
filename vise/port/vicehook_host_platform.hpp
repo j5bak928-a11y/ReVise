@@ -33,6 +33,9 @@ struct StartInfo {
 
 // Preloads the bridge as a built-in plugin and binds its services, before any ViceHook plugin.
 void start(const StartInfo& info) noexcept;
+// Hands the export table to a ViceHook.dll whose exports are vicehook_shim.cpp's, for original Windows plugins that
+// import it; null takes it away. `bind` is that DLL's vise_vh_shim_bind.
+bool bind_companion(void* bind, bool on) noexcept;
 // Tick, with Core's dispatch lock held: attaches ViceHook plugins registered since the last tick.
 void start_pending() noexcept;
 // Tick, after Core::dispatch, with the dispatch lock held: a requested plugin reload, retired

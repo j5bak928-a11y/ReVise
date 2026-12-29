@@ -14,7 +14,7 @@ static_assert(sizeof(std::uintptr_t) == 8u, "1.0.2.1 weapon catalog is a 64-bit 
 
 // Same user-space window as guarded_read. Addresses outside it are not pointers.
 constexpr std::uint64_t kLowestUserAddress = 0x10000ull;
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 constexpr std::uint64_t kHighestUserAddress = 0x00007FFFFFFEFFFFull;
 #else
 constexpr std::uint64_t kHighestUserAddress = 0x00FFFFFFFFFFFFFFull;

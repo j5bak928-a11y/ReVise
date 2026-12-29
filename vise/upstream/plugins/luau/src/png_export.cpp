@@ -5,7 +5,7 @@
 #include <cstring>
 #include <string>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -80,7 +80,7 @@ Result dimensions(Options& o, unsigned width, unsigned height)
     return {nullptr, std::max(1u, o.w * h / o.h), h};
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 using Microsoft::WRL::ComPtr;
 namespace graphics = ABI::Windows::Graphics;
 namespace capture = graphics::Capture;
@@ -314,7 +314,7 @@ Result save(const std::filesystem::path& scripts, std::string_view name, Options
             result = dimensions(o, width, height);
             if (result.error) return result;
         }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         Apartment apartment;
         if (FAILED(apartment.hr) && apartment.hr != RPC_E_CHANGED_MODE) return {"COM unavailable"};
         std::vector<BYTE> pixels;
@@ -356,27 +356,23 @@ Result save(const std::filesystem::path& scripts, std::string_view name, Options
             int fd = -1;
             ~FdGuard() { if (fd >= 0) ::close(fd); }
         };
-        auto root = scripts.lexically_normal();
-        if (!root.has_filename())
-            root = root.parent_path();
-        if (!root.is_absolute())
-            return {"output exists or export path unavailable"};
-        FdGuard cur{::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
-        if (cur.fd < 0)
+        auto cur = scripts.lexically_normal();
+        if (!cur.has_filename())
+            cur = cur.parent_path();
+        wingvin::FileInfo info;
+        const auto plain_folder = [&] { return wingvin::file_info(cur.c_str(), info) && info.folder && !info.link; };
+        if (!cur.is_absolute() || !plain_folder())
             return {"output exists or export path unavailable"};
         const auto relative = std::filesystem::path("vise_exports") / std::filesystem::path(name);
         for (const auto& part : relative.parent_path()) {
-            const std::string comp = part.string();
-            if (::mkdirat(cur.fd, comp.c_str(), 0755) != 0 && errno != EEXIST)
+            cur /= part;
+            std::error_code ec;
+            std::filesystem::create_directory(cur, ec);
+            if (!plain_folder())
                 return {"output exists or export path unavailable"};
-            const int next = ::openat(cur.fd, comp.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-            if (next < 0)
-                return {"output exists or export path unavailable"};
-            ::close(cur.fd);
-            cur.fd = next;
         }
-        const std::string leaf = relative.filename().string();
-        FdGuard file{::openat(cur.fd, leaf.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644)};
+        const auto target = cur / relative.filename();
+        FdGuard file{::open(target.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644)};
         if (file.fd < 0)
             return {"output exists or export path unavailable"};
         std::size_t written = 0u;
@@ -385,7 +381,9 @@ Result save(const std::filesystem::path& scripts, std::string_view name, Options
             if (n <= 0) {
                 if (n < 0 && errno == EINTR)
                     continue;
-                ::unlinkat(cur.fd, leaf.c_str(), 0);
+                ::close(file.fd);
+                file.fd = -1;
+                ::_wunlink(target.c_str());
                 return {"PNG write failed"};
             }
             written += static_cast<std::size_t>(n);

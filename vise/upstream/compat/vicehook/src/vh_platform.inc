@@ -288,7 +288,7 @@ bool vh_host_has_hook_api(const vise_host_api_v1* host) noexcept
 
 bool vh_host_hooks_enabled(const vise_host_api_v1* host) noexcept
 {
-#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(VISE_VH_PENGVIN)
     if (!vh_host_has_hook_api(host) || !host->query_capability)
         return false;
     int32_t present = 0;
@@ -299,7 +299,7 @@ bool vh_host_hooks_enabled(const vise_host_api_v1* host) noexcept
 #endif
 }
 
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
 
 size_t vh_code_bytes_at(const void* address, size_t wanted) noexcept
 {
@@ -685,7 +685,7 @@ void platform_hooks_cleanup(HMODULE owner) noexcept
                     removed = (st == VISE_OK || st == VISE_ERR_NOT_FOUND);
                 }
             } else {
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
                 if (it->chain_stub) {
                     (void)InterlockedExchange64(vh_chain_slot(it->chain_stub),
                                                 vh_slot_value(it->previous_target));
@@ -699,7 +699,7 @@ void platform_hooks_cleanup(HMODULE owner) noexcept
             if (removed) {
                 it = state.records.erase(it);
             } else {
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
                 vh_pin_detour_module(it->detour);
 #endif
                 it->owner = nullptr;
@@ -729,7 +729,7 @@ void platform_hooks_shutdown() noexcept
                 if (vh_host_has_hook_api(host))
                     (void)host->unregister_hook(host->ctx, rec.core_handle);
             } else {
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
                 if (rec.chain_stub) {
                     (void)InterlockedExchange64(vh_chain_slot(rec.chain_stub),
                                                 vh_slot_value(rec.previous_target));
@@ -876,7 +876,7 @@ VH_API int hookInstall(HMODULE module, void* target, void* detour, void** origin
     if (!warn_msg.empty())
         log_to_host(VISE_LOG_WARN, warn_msg);
     return installed_id;
-#elif !defined(_WIN32) || (!defined(_M_X64) && !defined(__x86_64__))
+#elif !defined(VISE_OS_WINDOWS) || (!defined(_M_X64) && !defined(__x86_64__))
     (void)module; (void)target; (void)detour; (void)original; (void)expected; (void)expectedSize;
     return 0;
 #else
@@ -1118,7 +1118,7 @@ VH_API BOOL hookRemove(int id)
     if (st == VISE_ERR_NOT_FOUND)
         state.records.erase(it);
     return FALSE;
-#elif !defined(_WIN32) || (!defined(_M_X64) && !defined(__x86_64__))
+#elif !defined(VISE_OS_WINDOWS) || (!defined(_M_X64) && !defined(__x86_64__))
     (void)id;
     return FALSE;
 #else

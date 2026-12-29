@@ -17,6 +17,8 @@ pub const TOPIC_READY: &str = "vise:ready";
 pub const TOPIC_REGISTER_PLUGIN: &str = "vise:register_plugin";
 pub const TOPIC_REGISTER_SCRIPTS: &str = "vise:register_scripts";
 pub const TOPIC_REGISTER_VFS: &str = "vise:register_vfs";
+/// A folder of original Windows plugins (`.asi`): `{"name", "dir"}`. WingVIn's VISE only.
+pub const TOPIC_REGISTER_NATIVES: &str = "vise:register_natives";
 
 /// Function pointer type matching `vise_plugin_entry_fn` in `sdk/include/vise.h`.
 pub type ViseInitFn = unsafe extern "C" fn(*const c_void, *mut c_void) -> i32;
@@ -59,6 +61,7 @@ pub struct ViseRegistration {
     pub vicehook_on_load_fn: usize,
     pub scripts_dir: Option<String>,
     pub vfs_dir: Option<String>,
+    pub natives_dir: Option<String>,
 }
 
 struct ClientInner {
@@ -113,6 +116,16 @@ impl ClientInner {
             let _ = self
                 .events
                 .emit(TOPIC_REGISTER_SCRIPTS, &payload, EVENT_EXCLUDE_SELF);
+        }
+        if let Some(natives) = &self.reg.natives_dir {
+            let payload = serde_json::json!({
+                "name": self.reg.name,
+                "dir": natives,
+            })
+            .to_string();
+            let _ = self
+                .events
+                .emit(TOPIC_REGISTER_NATIVES, &payload, EVENT_EXCLUDE_SELF);
         }
         if let Some(vfs) = &self.reg.vfs_dir {
             let payload = serde_json::json!({

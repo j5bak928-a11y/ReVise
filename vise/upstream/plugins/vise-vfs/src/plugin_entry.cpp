@@ -40,7 +40,7 @@ extern "C" VISE_PLUGIN_EXPORT const vise_vfs_anim_catalog_v1* VISE_CALL vise_vfs
     return &g_anim_catalog_abi;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -871,7 +871,7 @@ void scan_xml_patches(VfsRuntime& rt,
     log_patch_scan(rt, st);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 std::filesystem::path current_module_dir() {
     HMODULE mod = nullptr;
     if (!GetModuleHandleExW(
@@ -1151,7 +1151,7 @@ void try_attach_vise_menu(VfsRuntime& rt) {
     if (rt.menu_ext != nullptr) {
         return;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HMODULE menu_mod = GetModuleHandleW(L"vise-menu.asi");
     if (menu_mod == nullptr) {
         return;
@@ -1456,7 +1456,7 @@ bool try_install_stream_hook(VfsRuntime& rt, bool is_init, uint64_t retry_tick, 
     return res == vise_vfs::StreamHookInstallResult::RawStreamerNotReady;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // Private mount / settings probes. A matching control file consumes tick 1 so
 // the title thread can publish the relative device before later retries.
 bool consume_private_startup_controls(VfsRuntime& rt, uint64_t tick) {
@@ -1581,7 +1581,7 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
     }
     const uint64_t tick = rt->tick_counter.fetch_add(1u, std::memory_order_acq_rel) + 1u;
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (consume_private_startup_controls(*rt, tick)) {
         return;
     }
@@ -1795,7 +1795,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         rt->stream_dir = stream_rel.is_absolute() ? stream_rel : (rt->base_dir / stream_rel);
 
         const std::filesystem::path packages_rel = utf8_to_path(rt->config.packages_dir);
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
         const std::filesystem::path pkg_base =
             !vise_vfs::platform::data_dir().empty() ? vise_vfs::platform::data_dir() : rt->base_dir;
         rt->packages_dir = packages_rel.is_absolute() ? packages_rel : (pkg_base / packages_rel);
@@ -1891,7 +1891,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
     }
 }
 
-#ifdef _WIN32 // PengVIn: no core startup lease calls it there
+#ifdef VISE_OS_WINDOWS // PengVIn: no core startup lease calls it there
 // Private 1.0.2.1 development entry. Independent of the public v1 global
 // resolver barrier. Called under the core startup lease, before script ticks.
 // No override installation, file readback, script callbacks or VISE logging.

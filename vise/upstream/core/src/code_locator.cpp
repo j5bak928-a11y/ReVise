@@ -7,7 +7,7 @@
 #include <limits>
 
 namespace vise::core {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PengVIn port (port/title_code.hpp): the title's own code at `site`, whatever PengVIn or another
 // mod has patched or hooked there since.
 extern "C" bool pengvin_vise_title_code(const void* site, uint8_t* out, size_t len) noexcept;
@@ -100,7 +100,7 @@ std::optional<uint32_t> rel32_target(const LocatorImage& image, uint64_t at) noe
     if (code_range_of(image.code, at, 4u) == nullptr)
         return std::nullopt;
     uint32_t raw = 0u;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn port: the displacement as the title has it, not one a patch over it wrote.
     uint8_t own[4]{};
     if (!pengvin_vise_title_code(image.image.data() + at, own, sizeof(own)))
@@ -150,7 +150,7 @@ bool code_matches(const LocatorImage& image, uint32_t rva, const Pattern& patter
 {
     if (code_range_of(image.code, rva, pattern.length) == nullptr)
         return false;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn port: an expectation holds for the title's own code. PengVIn itself or another mod
     // may already have patched or hooked the function, and VISE's hook joins that detour chain.
     std::array<uint8_t, max_pattern_bytes> own{};

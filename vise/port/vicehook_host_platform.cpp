@@ -384,11 +384,7 @@ int VISE_CALL query_native_exists(void* ctx, uint64_t hash)
 
 std::string launcher_layer()
 {
-    std::error_code ec;
-    const auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (ec || exe.filename().empty())
-        return "VISE";
-    return "VISE (" + exe.filename().string() + ")";
+    return "VISE (WingVIn)";
 }
 
 // The autosave job check, as core_dll.cpp does it for 1.0.2.1.
@@ -592,6 +588,17 @@ void start(const StartInfo& info) noexcept
     } catch (...) {
         s.session.reset();
     }
+}
+
+bool bind_companion(void* bind, bool on) noexcept
+{
+    if (!bind)
+        return false;
+    bool bound = false;
+    const bool clean = guarded([&] {
+        bound = reinterpret_cast<vise_vh_bind_fn>(bind)(on ? &dispatch_table() : nullptr) != 0;
+    });
+    return clean && bound;
 }
 
 void start_pending() noexcept

@@ -7,7 +7,7 @@
 #include <atomic>
 #include <cstring>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -34,7 +34,7 @@ std::atomic<uintptr_t> g_mission_flag_cached_addr{0u};
     if (addr < 0x10000u || len == 0u) {
         return false;
     }
-#if !defined(_WIN32)
+#if !defined(VISE_OS_WINDOWS)
     if (!platform::has_virtual_query()) {
         // PengVIn before ABI 1.6 has no region query: ask whether the host can read it.
         return platform::readable(addr, len);
@@ -59,7 +59,7 @@ std::atomic<uintptr_t> g_mission_flag_cached_addr{0u};
     return addr + len <= region_end;
 }
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 bool resolve_mission_flag_addr_seh(uintptr_t setter_addr, uintptr_t& out_flag_addr) noexcept {
     out_flag_addr = 0u;
     __try {
@@ -144,7 +144,7 @@ bool read_mission_flag_cached(uintptr_t flag_addr, bool& out_active) noexcept {
 
 bool read_mission_flag_1021(bool& out_active) noexcept {
     out_active = false;
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     const uintptr_t base = scarlett::game_image_base();
     if (base == 0u || !scarlett::is_exec_rva(kMissionFlagSetterRva)) {
         return false;
@@ -193,7 +193,7 @@ bool read_mission_flag_1021(bool& out_active) noexcept {
 
 bool inspect_loaded_script_program_1021(uint32_t script_hash, ScriptProgramInfo& out_info) noexcept {
     out_info = {};
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     if (script_hash == 0u) {
         return false;
     }

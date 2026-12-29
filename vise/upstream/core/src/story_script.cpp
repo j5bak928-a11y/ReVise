@@ -427,7 +427,7 @@ void StoryScriptLauncher::tick(uintptr_t thread, uintptr_t tls) noexcept
 
 void StoryScriptLauncher::execute(void* user)
 {
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(PENGVIN_NATIVE)
     using namespace story_flow_layout;
     constexpr auto start = natives::BUILTIN::START_NEW_SCRIPT_WITH_NAME_HASH;
     constexpr auto guid = natives::SCRIPT::_SET_PROGRAM_GUID_FOR_THREAD;
@@ -479,7 +479,7 @@ void StoryScriptLauncher::execute(void* user)
     };
     if (record) {
         if (type.has_ctor) {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
             MEMORY_BASIC_INFORMATION region{};
             if (!script_program_readable(record + 0x90u, 8) ||
                 !VirtualQuery(View::field<void*>(record + 0x90u), &region, sizeof(region)) ||

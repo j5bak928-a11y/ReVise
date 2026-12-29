@@ -31,7 +31,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #  define WIN32_LEAN_AND_MEAN
 #endif
@@ -40,10 +40,10 @@
 #endif
 #include <windows.h>
 #include <wincodec.h>
-#if defined(_MSC_VER) && defined(_M_X64)
+#if defined(VISE_OS_WINDOWS) && defined(_M_X64)
 #include <intrin.h>
 #endif
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
 extern "C" {
 bool pengvin_vise_decode_image(const char* path, uint8_t** out_rgba,
                                uint32_t* out_w, uint32_t* out_h) noexcept;
@@ -1076,7 +1076,7 @@ static_assert(map_symbol_count == 24u,
 constexpr uint32_t notice_max_seconds = 60u;
 constexpr std::size_t text_max = 255u;
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
 constexpr bool picture_decoding_available = true;
 #else
 constexpr bool picture_decoding_available = false;
@@ -1222,7 +1222,7 @@ bool pattern_matches(const void* address, const char* pattern) noexcept
     const auto report = invoke_guarded(match_thunk, &ctx);
     if (!report.faulted && ctx.equal)
         return true;
-#if defined(__linux__)
+#if defined(VISE_OS_PENGVIN)
     // PengVIn itself or another mod may have hooked this function already: check the title's
     // own bytes there, which no hook changes, as upstream checks them on an unhooked title.
     std::array<uint8_t, 256> own{};
@@ -1513,7 +1513,7 @@ uint64_t picture_key_for_name(std::string_view name) noexcept
     return h1;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 bool decode_picture_file(
     const std::string& utf8_path,
     std::vector<uint8_t>& rgba,
@@ -1584,7 +1584,7 @@ bool decode_picture_file(
         return false;
     }
 }
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
 bool decode_picture_file(
     const std::string& utf8_path,
     std::vector<uint8_t>& rgba,
@@ -4764,7 +4764,7 @@ void pause_clear_highlight_thunk(void* user) noexcept
             static_cast<uintptr_t>(call.runtime->image_base + pause_row_vtable_rva)))
         return;
     // The title sets this latch with lock or at 0x0059121E.
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     auto* const flags = reinterpret_cast<volatile LONG*>(
         static_cast<uint8_t*>(call.widget) + 0x148u);
     (void)InterlockedAnd(flags, ~static_cast<LONG>(0x2000u));
@@ -6565,7 +6565,7 @@ struct AttachWalk {
     std::size_t label_count = 0u;
 };
 
-#if defined(__linux__)
+#if defined(VISE_OS_PENGVIN)
 // PengVIn port, for hosts without pause_menu: the event a pause row sends when it is pressed, 0 when it
 // has none.
 uint32_t pause_row_accept_event(GameUiRuntime& runtime, void* row) noexcept
@@ -6625,7 +6625,7 @@ void attach_walk(AttachWalk& walk, void* node, std::size_t depth) noexcept
             for (std::size_t i = 6u;
                  i < capped_rows && assigned < walk.label_count; ++i) {
                 void* const row = rows[i];
-#if defined(__linux__)
+#if defined(VISE_OS_PENGVIN)
                 // PengVIn port: PengVIn's own rows (PengVIn, Exit Game) and other mods' are in this list
                 // too. A host with pause_menu says whose a row is, and VISE claims each row it takes. On
                 // older hosts PengVIn's row is an untouched copy of its stock row, so it still sends that
@@ -9909,7 +9909,7 @@ void phone_pad_directions(const GameUiPhonePad& pad, bool& up, bool& down) noexc
            (upright && y <= -phone_pad_stick_turn);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 template <typename Fn>
 Fn phone_win_proc(HMODULE module, const char* name) noexcept
 {
@@ -10020,7 +10020,7 @@ bool phone_sony_pad(GameUiPhonePad& out) noexcept
 }
 #endif
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
 // Whether the open home has pages to turn (controllers are read only then).
 bool phone_pages_to_turn(GameUiRuntime& runtime) noexcept
 {
@@ -10036,7 +10036,7 @@ void phone_nav_tick(GameUiRuntime& runtime) noexcept
     const GameUiPhonePadFn pad_source = g_phone_pad_source.load(std::memory_order_acquire);
     // The tests' sources take the place of the keyboard and the controllers.
     const bool scripted = key_source != nullptr || pad_source != nullptr;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     using KeyStateFn = SHORT(WINAPI*)(int);
     using ForegroundFn = HWND(WINAPI*)();
     using WindowPidFn = DWORD(WINAPI*)(HWND, LPDWORD);
@@ -10046,7 +10046,7 @@ void phone_nav_tick(GameUiRuntime& runtime) noexcept
     static const auto window_pid = phone_win_proc<WindowPidFn>(user32, "GetWindowThreadProcessId");
     if (!key_state && !scripted)
         return;
-#elif !defined(__linux__)
+#elif !defined(VISE_OS_PENGVIN)
     if (!scripted)
         return;
 #endif
@@ -10081,7 +10081,7 @@ void phone_nav_tick(GameUiRuntime& runtime) noexcept
         if (pad_source && pad_source(pad))
             phone_pad_directions(pad, up, down);
     } else {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         bool in_front = true;
         if (foreground && window_pid) {
             DWORD pid = 0u;
@@ -10104,7 +10104,7 @@ void phone_nav_tick(GameUiRuntime& runtime) noexcept
                     phone_pad_directions(pad, up, down);
             }
         }
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
         if (pengvin_vise_phone_window_in_front()) {
             down = pengvin_vise_phone_key_down(phone_key_down);
             up = pengvin_vise_phone_key_down(phone_key_up);
@@ -10672,7 +10672,7 @@ struct PhoneUiEvent {
 static_assert(sizeof(PhoneUiEvent) == 24u);
 static_assert(offsetof(PhoneUiEvent, hash) == 8u);
 
-#if defined(_MSC_VER) && defined(_M_X64)
+#if defined(VISE_OS_WINDOWS) && defined(_M_X64)
 std::atomic<int32_t> g_phone_tls_slot{-1};
 std::atomic<uint64_t> g_phone_image_base{0u};
 std::atomic<uint32_t> g_phone_image_size{0u};
@@ -10800,8 +10800,8 @@ uint64_t phone_title_tls_block() noexcept
 
 uint32_t phone_vm_thread_id() noexcept
 {
-#if (defined(_MSC_VER) && defined(_M_X64)) || (defined(__linux__) && defined(__x86_64__))
-#if defined(__linux__)
+#if (defined(VISE_OS_WINDOWS) && defined(_M_X64)) || (defined(VISE_OS_PENGVIN) && defined(__x86_64__))
+#if defined(VISE_OS_PENGVIN)
     const uint64_t slot = pengvin_vise_title_tls_block();
 #else
     const uint64_t slot = phone_title_tls_block();
@@ -10820,8 +10820,8 @@ uint32_t phone_vm_thread_id() noexcept
 
 uint64_t phone_vm_heap_id() noexcept
 {
-#if (defined(_MSC_VER) && defined(_M_X64)) || (defined(__linux__) && defined(__x86_64__))
-#if defined(__linux__)
+#if (defined(VISE_OS_WINDOWS) && defined(_M_X64)) || (defined(VISE_OS_PENGVIN) && defined(__x86_64__))
+#if defined(VISE_OS_PENGVIN)
     const uint64_t slot = pengvin_vise_title_tls_block();
 #else
     const uint64_t slot = phone_title_tls_block();
@@ -13657,7 +13657,7 @@ constexpr SymbolSpec phone_message_symbols[] = {
      "48 8D 4C 24 28 48 2B 0D 22 07 DD 06 41 0F 92 C0 48 81 F9 00 00 00 01"},
 };
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 struct PhoneSpanCache {
     vise::core::ScriptMemoryCache<> regions{};
     uint64_t last_refresh = 0u;
@@ -13688,7 +13688,7 @@ bool query_phone_span_region(uintptr_t address, vise::core::ScriptMemoryRegion& 
 
 std::size_t readable_allocation_span(uint64_t base, std::size_t limit) noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     auto& cache = phone_span_cache();
     const uint64_t now = GetTickCount64();
     const bool refresh = cache.last_refresh == 0u || now - cache.last_refresh >= 1000u;
@@ -13696,7 +13696,7 @@ std::size_t readable_allocation_span(uint64_t base, std::size_t limit) noexcept
         cache.last_refresh = now;
     return cache.regions.readable_span(static_cast<uintptr_t>(base), limit, refresh,
                                        query_phone_span_region);
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
     return pengvin_vise_readable_span(base, limit);
 #else
     (void)base;
@@ -13716,7 +13716,7 @@ bool phone_bytes_readable(uint64_t address, std::size_t size) noexcept
     constexpr uint64_t kMax = 0x00007FFFFFFEFFFFull;
     if (size == 0u || address < 0x10000ull || address > kMax || size > kMax + 1u - address)
         return false;
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     return readable_allocation_span(address, size) >= size;
 #else
     return address >= 0x100000ull;
@@ -13863,7 +13863,7 @@ vise_status_t VISE_CALL api_phone_messages(void* ctx, vise_gameui_phone_message_
     PhoneMessageRead read{runtime.phone_messages, rows, capacity};
     const auto scanned = invoke_guarded(phone_messages_checked, &read);
     if (scanned.faulted) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         phone_span_cache() = {};
 #endif
         return VISE_ERR_UNAVAILABLE;
@@ -19388,7 +19388,7 @@ void map_rows_lookup_classes(void* user)
             end <= first || end - first > 200000u || index >= end - first)
             return;
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const auto bytes = stride * (end - first);
         if (readable_allocation_span(records, bytes) != bytes)
             return;
@@ -21981,7 +21981,7 @@ bool game_ui_phone_column_pick(GameUiRuntime& runtime, GameUiFocusPick& pick) no
 extern "C" void VISE_GAME_CALL game_ui_phone_focus_pick(
     uint32_t skip, uint32_t option, void* out, void* panel, uint32_t mode, uint8_t flag) noexcept
 {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     const void* const caller = _ReturnAddress();
 #else
     const void* const caller = __builtin_return_address(0);
@@ -23341,7 +23341,7 @@ const void* game_ui_map_sprite_lookup_from(uint32_t key, uintptr_t caller_ret) n
 
 extern "C" const void* VISE_GAME_CALL game_ui_map_sprite_lookup(uint32_t key) noexcept
 {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     const auto caller_ret = reinterpret_cast<uintptr_t>(_ReturnAddress());
 #else
     const auto caller_ret = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
@@ -23375,7 +23375,7 @@ uint64_t game_ui_map_set_sprite_from(
 extern "C" uint64_t VISE_GAME_CALL game_ui_map_set_sprite(
     void* icon, uint32_t key, uint64_t a3, uint64_t a4) noexcept
 {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     const auto caller_ret = reinterpret_cast<uintptr_t>(_ReturnAddress());
 #else
     const auto caller_ret = reinterpret_cast<uintptr_t>(__builtin_return_address(0));
@@ -26748,7 +26748,7 @@ bool init_game_ui(
     runtime.scripts_dir.assign(scripts_dir.begin(), scripts_dir.end());
     runtime.packages_dir.assign(packages_dir.begin(), packages_dir.end());
     runtime.image_base = image_base;
-#if defined(_MSC_VER) && defined(_M_X64)
+#if defined(VISE_OS_WINDOWS) && defined(_M_X64)
     g_phone_image_base.store(image_base, std::memory_order_release);
     g_phone_image_size.store(image_size, std::memory_order_release);
     g_phone_tls_slot.store(-1, std::memory_order_release);

@@ -109,7 +109,7 @@ inline PluginLoadDiagnostic make_load_error(const OfflineModule& module,
     result.status = VISE_ERR_UNAVAILABLE;
     result.plugin_name = plugin_display_name(source.empty() ? module.path() : source);
     result.os_error = module.load_error_code();
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     result.message = "failed to load plugin module '" + result.plugin_name +
                      "' (Windows error " + std::to_string(result.os_error);
     if (!module.load_error_message().empty()) {

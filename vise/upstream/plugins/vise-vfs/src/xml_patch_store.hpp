@@ -6,7 +6,7 @@
 #include "psin_transcoder.hpp"
 #include "xml_patch_engine.hpp"
 #include "xml_preset_registry.hpp"
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #include "vfs_platform.hpp"
 #endif
 
@@ -736,7 +736,7 @@ public:
         const std::filesystem::path temp_path = cache_dir / (leaf + ".tmp");
         const std::string final_utf8 = patch_store_detail::path_to_utf8(final_path);
         std::string title_utf8 = final_utf8;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
         // PengVIn: fiDeviceLocal opens the cached file by the path the title sees it at.
         if (!platform::to_title_path(title_utf8)) {
             result.diagnostic = "[vise-vfs] xml patch failed " + key + ": cache path rejected by title mapping";

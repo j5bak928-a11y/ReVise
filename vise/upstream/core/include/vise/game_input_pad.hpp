@@ -24,7 +24,7 @@
 #include <cstring>
 #include <string_view>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #  define WIN32_LEAN_AND_MEAN
 #endif
@@ -196,7 +196,7 @@ inline void adopt_game_input_fallback_from_core() noexcept
 {
     if (game_input_fallback_slot().pinned.load(std::memory_order_acquire) != 0u)
         return;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     using ModeFn = int(__cdecl*)();
     static std::atomic<ModeFn> cached{nullptr};
     ModeFn fn = cached.load(std::memory_order_acquire);
@@ -217,7 +217,7 @@ inline void adopt_game_input_fallback_from_core() noexcept
 
 inline void note_game_input_fallback_suppressed() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     using NoteFn = void(__cdecl*)();
     static std::atomic<NoteFn> cached{nullptr};
     NoteFn fn = cached.load(std::memory_order_acquire);
@@ -238,7 +238,7 @@ inline void note_game_input_fallback_suppressed() noexcept
         return;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 namespace game_input_detail {
 

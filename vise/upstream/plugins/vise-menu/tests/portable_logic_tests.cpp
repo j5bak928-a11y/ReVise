@@ -2707,7 +2707,7 @@ void test_plugin_menu_json_bridge_hardening() {
             const auto link_file = tmp.path / "link_menu.json";
             std::error_code ec;
             std::filesystem::create_symlink(real_file, link_file, ec);
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
             CHECK(!ec);
 #endif
             if (!ec) {

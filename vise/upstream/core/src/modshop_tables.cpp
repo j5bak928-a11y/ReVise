@@ -17,7 +17,7 @@
 #include <set>
 #include <system_error>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -743,14 +743,14 @@ bool has_block_kind(const PsoTables& table, uint32_t kind) noexcept
     return false;
 }
 
-#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
 std::atomic<ModShopRegistry*> g_active_modshop_registry{nullptr};
 
 void* win32_lifetime_alloc(std::size_t bytes, void*) noexcept
 {
     if (bytes == 0u)
         return nullptr;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 #else
     void* p = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -4382,7 +4382,7 @@ bool ModShopRegistry::has_part(uint32_t part_hash) const noexcept
     return false;
 }
 
-#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
 uint64_t VISE_GAME_CALL ModShopRegistry::copy_detour(void** file, void* out, uint64_t flag) noexcept
 {
     auto* self = g_active_modshop_registry.load(std::memory_order_acquire);
@@ -4481,7 +4481,7 @@ bool ModShopRegistry::install_hooks(void* image_base,
     if (hooks_installed_.load(std::memory_order_acquire))
         return true;
 
-#if !((defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE))
+#if !((defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE))
     (void)image_base;
     (void)image_size;
     (void)coff_timestamp;
@@ -4591,7 +4591,7 @@ void ModShopRegistry::uninstall_hooks_keep_trampoline() noexcept
         (void)copy_hook_.uninstall_keep_trampoline();
 #endif
     hooks_installed_.store(false, std::memory_order_release);
-#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
     ModShopRegistry* expected = this;
     (void)g_active_modshop_registry.compare_exchange_strong(expected, nullptr,
                                                             std::memory_order_acq_rel);

@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -23,7 +23,7 @@ namespace vise::core {
 namespace {
 
 constexpr uintptr_t kMinValidPtr = 0x10000u;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 constexpr uintptr_t kMaxUserAddr = 0x00007FFFFFFEFFFFull;
 #endif
 constexpr uint32_t kMinEntityStride = 0x80u;
@@ -55,7 +55,7 @@ void custom_read_thunk(void* user)
     call.ok = call.fn(call.addr, call.dst, call.size);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 bool query_readable_span(uintptr_t addr,
                          std::size_t size,
                          uintptr_t& out_region_base,
@@ -109,7 +109,7 @@ struct DoorWalkReader {
     std::atomic<bool>* disabled = nullptr;
     void (*on_fault)(const char* stage, const void* target,
                      const FaultReport& report) noexcept = nullptr;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     std::array<std::pair<uintptr_t, uintptr_t>, 4> regions{};
     std::size_t cursor = 0u;
 #endif
@@ -136,7 +136,7 @@ struct DoorWalkReader {
             return call.ok;
         }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const uintptr_t end = addr + size;
         bool cached = false;
         for (const auto& [base, region_end] : regions) {
@@ -156,7 +156,7 @@ struct DoorWalkReader {
 #endif
         GuardedMemcpyArgs args{dst, reinterpret_cast<const void*>(addr), size};
         if (invoke_guarded(guarded_memcpy_thunk, &args).faulted) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
             regions.fill({0u, 0u});
 #endif
             return false;

@@ -8,7 +8,7 @@
 #include <string>
 #include <thread>
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(VISE_OS_PENGVIN) && defined(__x86_64__)
 #  include <sys/syscall.h>
 #  include <unistd.h>
 #endif
@@ -22,7 +22,7 @@ namespace {
         }                                                                            \
     } while (0)
 
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(VISE_OS_PENGVIN) && defined(__x86_64__)
 
 constexpr long kArchSetGs = 0x1001;
 constexpr long kArchGetGs = 0x1004;
@@ -159,7 +159,7 @@ thread_local std::string g_failure;
 
 extern "C" const char* vise_fiber_scheduler_teb_test()
 {
-#if defined(__linux__) && defined(__x86_64__)
+#if defined(VISE_OS_PENGVIN) && defined(__x86_64__)
     std::string result;
     std::thread worker([&result]() { result = run_on_worker_thread(); });
     worker.join();

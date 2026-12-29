@@ -7,7 +7,7 @@
 #include "residency.hpp"
 #include "start_gate.hpp"
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -24,7 +24,7 @@
 #include <string_view>
 #endif
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include "../../vodka_paths.hpp"
 #endif
 #include "game_root.hpp"
@@ -54,7 +54,7 @@ namespace {
 // ---- GTA VI 1.0.2.1 DirectStorage layout --------------------------------------------------------
 constexpr DWORD kExpectedImageSize = 0x0B06D000u;    // 184,995,840 bytes
 constexpr DWORD kExpectedTimestamp = 0x6AF783D4u;    // COFF TimeDateStamp
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 constexpr std::uintptr_t kGetFactoryIatRva = 0x6793FB8;  // game import slot for DStorageGetFactory
 constexpr GUID kFactoryIid = {0x62959D11, 0xD45F, 0x4884, {0xA0, 0xA3, 0xF7, 0x86, 0x2E, 0xA2, 0x43, 0xAE}};
 constexpr int kOpenFileSlot = 4;
@@ -110,7 +110,7 @@ struct PoolState {
     PoolHandleTable handles;
     std::atomic<ULONGLONG> keys_served{0};
     std::atomic<int> reads{0};
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     std::atomic<int> open_count{0};
 #endif
 };
@@ -166,7 +166,7 @@ bool readable_ptr(const void* p, std::size_t n, bool exec) {
 }
 
 bool safe_copy(void* dst, const void* src, std::size_t n) {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     struct Copy { void* dst; const void* src; std::size_t n; } copy{dst, src, n};
     return !vise::core::invoke_guarded([](void* user) {
         const auto& c = *static_cast<Copy*>(user);
@@ -243,7 +243,7 @@ bool can_request(std::size_t count) {
 }
 
 bool seh_update_set(BaseMipSet& set, bool release) {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     struct Args {
         BaseMipSet* set;
         bool release;
@@ -270,7 +270,7 @@ bool seh_update_set(BaseMipSet& set, bool release) {
 #endif
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // ---- DirectStorage hooks --------------------------------------------------------------------------
 struct DsRequest {
     std::uint64_t options;
@@ -1267,7 +1267,7 @@ bool swap_one(PoolState& pool, std::uint8_t* rec) {
     if (words == 0u || words > 8000000u || words > (std::numeric_limits<std::size_t>::max() / 8u)) {
         return false;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     auto* const new_table = static_cast<std::uint64_t*>(VirtualAlloc(nullptr, words * 8u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
 #else
     void* const mapped = mmap(nullptr, words * 8u, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -1296,7 +1296,7 @@ bool swap_one(PoolState& pool, std::uint8_t* rec) {
     return true;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 void swap_tables() {
     struct Target {
         PoolState* pool = nullptr;
@@ -1602,7 +1602,7 @@ private:
     std::uintptr_t list_regions(std::uintptr_t at, std::uintptr_t end, std::vector<Region>& title,
                                 std::vector<Region>& host) const {
         MEMORY_BASIC_INFORMATION mbi{};
-        while (at < end && !done() && VirtualQuery(reinterpret_cast<LPCVOID>(at), &mbi, sizeof(mbi)) != 0) {
+        while (at < end && !done() && platform::walk_query(at, &mbi) != 0) {
             const auto begin = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress);
             const std::uintptr_t next = begin + mbi.RegionSize;
             if (next <= at) {
@@ -1747,7 +1747,7 @@ void worker() {
     // Keep NORMAL priority while arming/installing hooks so the hook setup is not starved
     // by parallel .dgtex reader threads on 6-core CPUs.
     std::string error = "not tried";
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (g_before_game.load(std::memory_order_acquire)) {
         error = install_before_game();
     } else
@@ -1769,7 +1769,7 @@ void worker() {
         }
         return;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
     log_line(format("watching DirectStorage from %.1f s", secs()));
@@ -1826,7 +1826,7 @@ void worker() {
  }
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 std::filesystem::path exe_path() {
     wchar_t path[MAX_PATH * 4u]{};
     const DWORD len = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
@@ -1837,7 +1837,7 @@ std::filesystem::path exe_path() {
 }
 #endif
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 std::filesystem::path find_game_root_pengvin(const std::filesystem::path& base_dir) {
     namespace fs = std::filesystem;
     if (const char* override_env = std::getenv("VISE_GAME_DIR"); override_env && *override_env) {
@@ -1883,7 +1883,7 @@ std::vector<FoundFile> find_dgtex(const std::filesystem::path& base_dir) {
     namespace fs = std::filesystem;
     namespace mp = vise::mod_package;
     constexpr std::size_t kMaxDgtexFiles = 4096u;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const fs::path packages_dir = base_dir / L"packages";
 #else
     const fs::path packages_dir = platform::packages_dir(base_dir);
@@ -2128,7 +2128,7 @@ void stage_dgtex(const std::vector<FoundFile>& paths, StockPoolReader& reader) {
         }
         g_pools.push_back(std::move(state));
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     auto* const watch_plans = new WatchPlans;  // never freed: see WatchPlans
     watch_plans->pools.reserve(g_pools.size());
     for (const auto& pool : g_pools) {
@@ -2239,7 +2239,7 @@ bool has_any_dgtex_candidate(const std::filesystem::path& base_dir) {
 }  // namespace
 
 bool copy_pool_path(wchar_t* dst, std::size_t cap, const wchar_t* src) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     __try {
         if (dst == nullptr || cap < 2u || src == nullptr) {
             return false;
@@ -2281,7 +2281,7 @@ bool copy_pool_path(wchar_t* dst, std::size_t cap, const wchar_t* src) {
 }
 
 void start(const std::filesystem::path& base_dir, const TargetImage& target, bool before_game) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const bool stopped = g_stop.load(std::memory_order_acquire);
     if (before_game && stopped) {
         return;  // VISE restarted, the game is running already: the plain start() does it
@@ -2358,7 +2358,7 @@ void start(const std::filesystem::path& base_dir, const TargetImage& target, boo
     g_before_game.store(false, std::memory_order_release);
     g_early_active.store(false, std::memory_order_release);
     g_t0 = GetTickCount64();
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (g_watch_plans != nullptr && !g_watch_plans->retire()) {
         // The title may still read through the plans it opened; they stay as they are.
         log_line("the game already opened a planned texture pool; texture files apply from the next launch");
@@ -2390,7 +2390,7 @@ void start(const std::filesystem::path& base_dir, const TargetImage& target, boo
                  target.build + "'; standby (nothing hooked)");
         return;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // Without the host calls the hooks need, as when the hooks cannot go in, but said now.
     if (const char* missing = platform::missing()) {
         log_line(std::string("DirectStorage hook not active: ") + missing + "; texture files in mods/textures were not applied");
@@ -2399,7 +2399,7 @@ void start(const std::filesystem::path& base_dir, const TargetImage& target, boo
 #endif
     g_game = target.base;
     std::string tried;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto game_root = vise::launcher::find_game_root(
         base_dir, exe_path().parent_path(), has_game_data, tried);
 #else
@@ -2417,7 +2417,7 @@ void start(const std::filesystem::path& base_dir, const TargetImage& target, boo
         g_stop.store(false, std::memory_order_release);
         g_thread = std::thread(worker);
     };
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const bool started = any_dgtex_header(paths);
     if (started) {
         start_worker();
@@ -2520,7 +2520,7 @@ void stop() {
     g_early_opens.clear();
     g_early_active.store(false, std::memory_order_release);
     g_before_game.store(false, std::memory_order_release);
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     {
         // A search under way on one of the title's threads ends at its next window, by g_stop.
         std::lock_guard<std::mutex> lock(g_swap_mx);
@@ -2531,7 +2531,7 @@ void stop() {
     // inside a detour that read a vtable slot just before the hooks were restored.
 }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 bool reload(const std::filesystem::path& base_dir, const TargetImage& target) {
     if (g_watch_plans != nullptr && !g_watch_plans->retire()) {
         log_line("new texture files came after the game opened a planned texture pool; they apply from the next launch");
@@ -2543,7 +2543,7 @@ bool reload(const std::filesystem::path& base_dir, const TargetImage& target) {
 }
 #endif
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 std::size_t known_record_regions() {
     std::lock_guard<std::mutex> lock(g_swap_mx);
     return g_known.size();

@@ -28,6 +28,7 @@ fn pool_records_are_found_wherever_the_title_keeps_them() {
         "without_a_page_map_the_log_does_not_say_everywhere",
         "a_search_that_misses_reads_nothing_twice",
         "a_shutdown_forgets_the_known_regions",
+        "windows_tells_the_titles_memory_from_the_hosts",
     ] {
         let name = CString::new(step).unwrap();
         let why = unsafe { vise_textures_swap_test(name.as_ptr(), c_folder.as_ptr()) };

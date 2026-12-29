@@ -7,7 +7,7 @@
 
 namespace vise_vfs {
 namespace {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
 __declspec(noinline) bool seh_copy_bytes(void* dst, const void* src, std::size_t count) noexcept {
     __try {
         std::memcpy(dst, src, count);

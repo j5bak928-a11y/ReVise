@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifdef VISE_BUILDING_CORE_DLL
 #    define VISE_CORE_API __declspec(dllexport)
 #  else
@@ -57,7 +57,7 @@ VISE_CORE_API int VISE_CALL vise_core_bootstrap(const wchar_t* root_dir);
 /* Optional Windows loader handoff, before bootstrap or while waiting for an
  * image. The worker validates the hint against loaded profiles before use.
  * NULL/zero clears the hint. The loader keeps the mapping alive. */
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 VISE_CORE_API void VISE_CALL vise_core_set_game_image(const void* image_base, uint64_t image_size);
 #endif
 

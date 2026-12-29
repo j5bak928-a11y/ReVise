@@ -2025,7 +2025,7 @@ VH_API BOOL keyIsDown(int vk)
     HMODULE caller = nullptr;
     {
         std::scoped_lock lock(rt.mutex);
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
         caller = current_script_module(rt, _ReturnAddress());
 #else
         caller = current_script_module(rt, nullptr);
@@ -2082,7 +2082,7 @@ VH_API BOOL holdGamePad(HMODULE module, const char* owner, uint32_t mask)
 
     HMODULE resolved_mod = module;
     if (!resolved_mod) {
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
         resolved_mod = module_from_address(_ReturnAddress());
 #endif
     }
@@ -2555,7 +2555,7 @@ VH_API uint32_t gameState(uint32_t* known)
 VH_API int configGetString(const char* section, const char* key, const char* def, char* out, int cap)
 {
     std::filesystem::path ini_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;
@@ -2573,7 +2573,7 @@ VH_API int configGetString(const char* section, const char* key, const char* def
 VH_API int configGetInt(const char* section, const char* key, int def)
 {
     std::filesystem::path ini_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;
@@ -2601,7 +2601,7 @@ VH_API int configGetInt(const char* section, const char* key, int def)
 VH_API float configGetFloat(const char* section, const char* key, float def)
 {
     std::filesystem::path ini_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;
@@ -2626,7 +2626,7 @@ VH_API float configGetFloat(const char* section, const char* key, float def)
 VH_API BOOL configGetBool(const char* section, const char* key, BOOL def)
 {
     std::filesystem::path ini_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;
@@ -2648,7 +2648,7 @@ VH_API BOOL configGetBool(const char* section, const char* key, BOOL def)
 VH_API BOOL configSet(const char* section, const char* key, const char* value)
 {
     std::filesystem::path ini_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;
@@ -2661,7 +2661,7 @@ VH_API BOOL configSet(const char* section, const char* key, const char* value)
 VH_API int configVersion(void)
 {
     std::filesystem::path ini_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;
@@ -2674,7 +2674,7 @@ VH_API int configVersion(void)
 VH_API BOOL modLog(const char* utf8)
 {
     std::filesystem::path log_path;
-#if (defined(_WIN32) && defined(_MSC_VER)) || defined(VISE_VH_PENGVIN)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)) || defined(VISE_VH_PENGVIN)
     const void* ret_addr = _ReturnAddress();
 #else
     const void* ret_addr = nullptr;

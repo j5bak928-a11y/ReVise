@@ -334,6 +334,97 @@ void publish_plugin_counts(vise::offline::PluginManager::Counts counts) noexcept
     g_reloadable_plugins.store(static_cast<uint32_t>(counts.reloadable), std::memory_order_relaxed);
 }
 
+#ifdef _WIN32
+// Plugins made for Windows find VISE by the names of its files there (GetModuleHandle, GetProcAddress). The files
+// in <mod_dir>/windows have those names and pass every export on to this library.
+void* g_vicehook_companion_bind = nullptr;
+
+void load_companion_modules()
+{
+    static bool done = false;
+    if (std::exchange(done, true))
+        return;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(std::filesystem::path(g_mod_dir) / "windows", ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (std::error_code file_ec; !it->is_regular_file(file_ec))
+            continue; // a plugin's own data, written beside vise_core.dll
+        if (void* const module = dlopen(it->path().c_str(), RTLD_NOW)) {
+            // ViceHook.dll: the plugins that import it call VISE's ViceHook bridge through this table.
+            if (void* const bind = dlsym(module, "vise_vh_shim_bind")) {
+                if (vise::port::vicehook::bind_companion(bind, true))
+                    g_vicehook_companion_bind = bind;
+                else
+                    log_unfiltered(VISE_LOG_WARN, "ViceHook.dll refused the ViceHook export table");
+            }
+        } else {
+            const char* const why = dlerror();
+            log_unfiltered(VISE_LOG_WARN, "companion module '" + path_utf8(it->path().filename()) +
+                                              "' did not load: " + (why ? why : "unknown error"));
+        }
+    }
+}
+#endif
+
+// The plugins folders other PengVIn mods registered (vise:register_natives). Loaded in place, so a plugin finds
+// the files beside it, and never reloaded, like the plugins of a VISE package.
+struct NativeFolder {
+    std::string name;
+    std::filesystem::path dir;
+};
+std::mutex g_native_folders_mutex;
+std::vector<NativeFolder> g_native_folders;         // g_native_folders_mutex: every folder registered
+std::size_t g_native_folders_loaded = 0u;           // g_native_folders_mutex
+std::atomic<bool> g_native_folders_pending{false};
+
+// Script thread, caller holds g_dispatch_mutex.
+void load_native_folders() noexcept
+{
+    if (!g_native_folders_pending.load(std::memory_order_acquire) || !g_plugin_manager || !g_core)
+        return;
+    try {
+        std::vector<NativeFolder> folders;
+        {
+            std::scoped_lock lock(g_native_folders_mutex);
+            folders.assign(g_native_folders.begin() + static_cast<std::ptrdiff_t>(g_native_folders_loaded),
+                           g_native_folders.end());
+            g_native_folders_loaded = g_native_folders.size();
+            g_native_folders_pending.store(false, std::memory_order_release);
+        }
+        for (const auto& folder : folders) {
+            std::vector<std::filesystem::path> files;
+            std::error_code ec;
+            for (std::filesystem::directory_iterator it(folder.dir, ec), end; !ec && it != end; it.increment(ec)) {
+                std::string ext = path_utf8(it->path().extension());
+                std::transform(ext.begin(), ext.end(), ext.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                std::error_code file_ec;
+                if (ext == ".asi" && it->is_regular_file(file_ec))
+                    files.push_back(it->path());
+            }
+            std::sort(files.begin(), files.end());
+            for (const auto& file : files) {
+                const std::string label = "'" + path_utf8(file.filename()) + "' of mod '" + folder.name + "'";
+#ifdef _WIN32
+                // A plugin with hooks of its own looks for free memory near the title itself, and by now there is
+                // none: 512 KiB of what VISE kept.
+                for (int i = 0; i < 4; ++i)
+                    (void)wingvin_near_give();
+#endif
+                const auto result = g_plugin_manager->load_plugin(
+                    file, {folder.dir, std::filesystem::path(g_mod_dir) / "windows"}, false);
+                if (result.status == VISE_OK)
+                    log_unfiltered(VISE_LOG_INFO, "loaded plugin " + label);
+                else
+                    log_unfiltered(VISE_LOG_ERROR, "plugin " + label + ": " + result.message);
+            }
+        }
+        publish_plugin_counts(g_plugin_manager->counts());
+    } catch (...) {
+        log_unfiltered(VISE_LOG_ERROR, "loading the plugins of another mod failed");
+    }
+}
+
 // Caller holds g_dispatch_mutex. As the worker after the image matched: load plugins_dir, then serve reloads.
 void load_native_plugins(const std::filesystem::path& plugins_dir)
 {
@@ -342,9 +433,12 @@ void load_native_plugins(const std::filesystem::path& plugins_dir)
     g_plugin_manager = std::make_unique<vise::offline::PluginManager>(
         *g_core, vise::offline::PluginManager::Options{
                      .watch = g_core_config.enable_plugin_watch,
-                     .extension = u8".so",
+                     .extension = u8".asi",
                  });
     auto& manager = *g_plugin_manager;
+#ifdef _WIN32
+    load_companion_modules();
+#endif
 
     std::error_code plugins_ec;
     if (!std::filesystem::is_directory(plugins_dir, plugins_ec) || plugins_ec)
@@ -364,6 +458,20 @@ void load_native_plugins(const std::filesystem::path& plugins_dir)
                    "plugin directory load complete: loaded=" + std::to_string(report.loaded) +
                        ", failed=" + std::to_string(report.failures.size()) +
                        ", plain=" + std::to_string(report.plain.size()));
+
+    // The plugins of VISE packages (packages/<id>/vise.mod.json), as core_dll.cpp loads them after the flat ones.
+    if (!g_data_dir.empty()) {
+        const auto scan = vise::mod_package::scan_packages(std::filesystem::path(g_data_dir) / "packages");
+        const auto packages = manager.load_package_plugins(scan, std::filesystem::path(g_mod_dir) / "windows");
+        for (const auto& rejected : packages.rejected)
+            log_unfiltered(VISE_LOG_WARN, rejected.message);
+        for (const auto& failure : packages.failures)
+            log_unfiltered(VISE_LOG_ERROR, failure.message);
+        if (packages.loaded != 0u || !packages.failures.empty()) {
+            log_unfiltered(VISE_LOG_INFO, "package plugins: loaded=" + std::to_string(packages.loaded) +
+                                              ", failed=" + std::to_string(packages.failures.size()));
+        }
+    }
 
     publish_plugin_counts(manager.counts());
     g_next_plugin_poll = std::chrono::steady_clock::now() + kPluginWatchInterval;
@@ -403,7 +511,7 @@ bool reload_names_package_plugin(const std::filesystem::path& request)
     {
         std::scoped_lock lock(g_children_mutex);
         for (const auto& child : g_children) {
-            if (child && child->name == request.native()) {
+            if (child && child->name == path_utf8(request)) {
                 name = child->name;
                 break;
             }
@@ -461,6 +569,16 @@ void unload_native_plugins() noexcept
         std::scoped_lock dispatch_lock(g_dispatch_mutex);
         g_plugin_manager->unload_all();
         g_plugin_manager.reset();
+    }
+#ifdef _WIN32
+    if (g_vicehook_companion_bind)
+        (void)vise::port::vicehook::bind_companion(std::exchange(g_vicehook_companion_bind, nullptr), false);
+#endif
+    {
+        std::scoped_lock lock(g_native_folders_mutex);
+        g_native_folders.clear();
+        g_native_folders_loaded = 0u;
+        g_native_folders_pending.store(false, std::memory_order_release);
     }
     publish_plugin_counts({});
 }

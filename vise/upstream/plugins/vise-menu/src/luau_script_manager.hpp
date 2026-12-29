@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -238,7 +238,7 @@ namespace luau_detail {
         std::u8string(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 inline void module_anchor_symbol() noexcept {}
 
 [[nodiscard]] inline std::filesystem::path query_module_file_path(HMODULE mod) {
@@ -490,7 +490,7 @@ inline void module_anchor_symbol() noexcept {}
 }
 
 [[nodiscard]] inline std::filesystem::path resolve_default_scripts_dir() {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HMODULE self_mod = nullptr;
     std::filesystem::path module_path;
     if (::GetModuleHandleExW(
@@ -513,7 +513,7 @@ inline void module_anchor_symbol() noexcept {}
 // PengVIn: where the player keeps scripts of their own. The VISE mod copies them into the folder above, which it
 // empties at each launch, so a new script has to be saved here to last. Empty on Windows: scripts/ itself lasts.
 [[nodiscard]] inline std::filesystem::path resolve_own_scripts_dir() {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return {};
 #else
     const auto data = vise_menu::platform::data_dir();

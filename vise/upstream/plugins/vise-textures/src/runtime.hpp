@@ -33,7 +33,7 @@ void tick();
 // Stops the helper thread and removes the DirectStorage vtable hooks. Safe to call twice.
 void stop();
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PengVIn: stop() and start() again for .dgtex files that came after the plugin started. False, with
 // everything left running, once the title has opened a planned pool: it then holds that plan's index,
 // so a new plan has to wait for the next launch. Callers keep start, stop and reload apart.

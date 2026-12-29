@@ -7,7 +7,7 @@
 #include <limits>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -44,7 +44,7 @@ struct ShelfPacker {
     }
 };
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 enum class ScriptFontKind : uint8_t {
     latin_cyrillic,
@@ -355,7 +355,7 @@ bool build_unicode_glyph_atlas(std::span<const uint32_t> codes,
     }
 
     UnicodeFontMetrics metrics{};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     GdiUnicodeRasterizer gdi;
 #endif
     if (custom_rasterizer) {
@@ -368,7 +368,7 @@ bool build_unicode_glyph_atlas(std::span<const uint32_t> codes,
             return false;
         }
     } else {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (!gdi.ready() || !gdi.fill_metrics(metrics)) {
             reason = "Windows system fonts unavailable for Unicode glyph atlas";
             return false;
@@ -402,7 +402,7 @@ bool build_unicode_glyph_atlas(std::span<const uint32_t> codes,
             ok = custom_rasterizer->rasterize(custom_rasterizer->user, cp, metrics.size,
                                               metrics.pad, glyph);
         } else {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
             ok = gdi.rasterize(cp, metrics.size, metrics.pad, glyph);
 #endif
         }

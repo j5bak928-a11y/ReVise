@@ -310,7 +310,7 @@ namespace plugin_menu_detail {
 }
 
 [[nodiscard]] inline std::filesystem::path default_vise_appdata_dir() {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     wchar_t* local_app_data = nullptr;
     std::size_t len = 0u;
     if (_wdupenv_s(&local_app_data, &len, L"LOCALAPPDATA") == 0 && local_app_data != nullptr) {

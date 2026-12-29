@@ -1,4 +1,4 @@
-#if defined(__linux__) && !defined(_GNU_SOURCE)
+#if defined(VISE_OS_LINUX) && !defined(_GNU_SOURCE)
 #  define _GNU_SOURCE
 #endif
 
@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(_WIN32) && defined(_WIN32)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -23,7 +23,7 @@
 #  ifdef exception_code
 #    undef exception_code
 #  endif
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
 #  include <atomic>
 #  include <dlfcn.h>
 #  include <mutex>
@@ -47,7 +47,7 @@ struct CapturedFault {
     bool has_access_info = false;
 };
 
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(_WIN32) && defined(_WIN32)
 
 static_assert(static_cast<std::uint32_t>(EXCEPTION_ACCESS_VIOLATION) == 0xC0000005u);
 static_assert(static_cast<std::uint32_t>(EXCEPTION_IN_PAGE_ERROR) == 0xC0000006u);
@@ -289,7 +289,7 @@ void resolve_faulting_module(std::uintptr_t address, FaultReport& report) noexce
     copy_utf8_basename(path_buf.data(), actual_len, report.module_name);
 }
 
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
 
 struct SignalGuardFrame {
     sigjmp_buf env{};
@@ -790,7 +790,7 @@ const char* access_type_verb(std::uint32_t access_type) noexcept
 
 } // namespace
 
-#if defined(__linux__)
+#if defined(VISE_OS_LINUX)
 HostCatchesFaults::HostCatchesFaults() noexcept : held_(current_signal_guard())
 {
     set_signal_guard(nullptr);
@@ -811,7 +811,7 @@ FaultReport invoke_guarded(GuardedFn fn, void* user) noexcept
     if (!fn)
         return report;
 
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(_WIN32) && defined(_WIN32)
     ensure_thread_stack_guarantee();
 
     CapturedFault captured{};
@@ -834,7 +834,7 @@ FaultReport invoke_guarded(GuardedFn fn, void* user) noexcept
         (captured.fault_ip != 0u) ? captured.fault_ip : captured.exception_address;
     resolve_faulting_module(lookup_addr, report);
     return report;
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
     CapturedFault captured{};
     if (!invoke_posix_raw(fn, user, &captured))
         return report;

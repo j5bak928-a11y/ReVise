@@ -1,4 +1,5 @@
 //! Faults in the host calls that recover from them (port/host_faults.cpp, tests/fault_guard_host.cpp).
+#![cfg(unix)]
 
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;

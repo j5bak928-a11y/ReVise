@@ -36,31 +36,9 @@ const pengvin_host_api_t* host() noexcept
     return pengvin_vise_host();
 }
 
-// UTF-32 (Linux wchar_t) to UTF-8; ASCII ini names and values in practice.
 std::string narrow(const wchar_t* text)
 {
-    std::string out;
-    if (!text)
-        return out;
-    for (; *text; ++text) {
-        const auto cp = static_cast<uint32_t>(*text);
-        if (cp < 0x80u) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800u) {
-            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp < 0x10000u) {
-            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp < 0x110000u) {
-            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        }
-    }
-    return out;
+    return text ? wingvin::utf8(text) : std::string{};
 }
 
 std::string trim(std::string_view text)
@@ -461,30 +439,7 @@ struct FileHandle {
 
 std::string wide_to_utf8_str(const wchar_t* s, int len)
 {
-    if (!s)
-        return {};
-    std::size_t n = len < 0 ? std::wcslen(s) : static_cast<std::size_t>(len);
-    std::string out;
-    out.reserve(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        const auto cp = static_cast<uint32_t>(s[i]);
-        if (cp < 0x80u) {
-            out.push_back(static_cast<char>(cp));
-        } else if (cp < 0x800u) {
-            out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp < 0x10000u) {
-            out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        } else if (cp <= 0x10FFFFu) {
-            out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
-            out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
-        }
-    }
-    return out;
+    return s ? wingvin::utf8({s, len < 0 ? std::wcslen(s) : static_cast<std::size_t>(len)}) : std::string{};
 }
 
 bool decode_utf8_to_wide(const char* src, std::size_t len, bool strict, std::wstring& out)
@@ -535,6 +490,10 @@ bool decode_utf8_to_wide(const char* src, std::size_t len, bool strict, std::wst
             out.push_back(static_cast<wchar_t>(0xFFFDu));
             ++i;
             continue;
+        }
+        if (cp >= 0x10000u) {
+            out.push_back(static_cast<wchar_t>(0xD800u + ((cp - 0x10000u) >> 10)));
+            cp = 0xDC00u + ((cp - 0x10000u) & 0x3FFu);
         }
         out.push_back(static_cast<wchar_t>(cp));
         i += extra + 1;
@@ -747,7 +706,7 @@ BOOL filetime_to_local_filetime(const FILETIME* in, FILETIME* out) noexcept
     struct tm lt{};
     if (!::localtime_r(&sec, &lt))
         return FALSE;
-    const int64_t offset_ticks = static_cast<int64_t>(lt.tm_gmtoff) * 10000000ll;
+    const int64_t offset_ticks = (static_cast<int64_t>(::_mkgmtime64(&lt)) - static_cast<int64_t>(sec)) * 10000000ll;
     const uint64_t local_ticks = static_cast<uint64_t>(static_cast<int64_t>(ticks) + offset_ticks);
     out->dwLowDateTime = static_cast<DWORD>(local_ticks & 0xFFFFFFFFull);
     out->dwHighDateTime = static_cast<DWORD>(local_ticks >> 32u);
@@ -777,13 +736,13 @@ BOOL get_file_attributes_ex(const char* path, WIN32_FILE_ATTRIBUTE_DATA* out) no
     if (!path || !out)
         return FALSE;
     *out = {};
-    struct stat st{};
-    if (::stat(path, &st) != 0)
+    struct _stat64 st{};
+    if (::_wstat64(wingvin::wide(path).c_str(), &st) != 0)
         return FALSE;
     out->dwFileAttributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
-    out->ftLastWriteTime = timespec_to_filetime(st.st_mtim);
-    out->ftLastAccessTime = timespec_to_filetime(st.st_atim);
-    out->ftCreationTime = timespec_to_filetime(st.st_ctim);
+    out->ftLastWriteTime = timespec_to_filetime({st.st_mtime, 0});
+    out->ftLastAccessTime = timespec_to_filetime({st.st_atime, 0});
+    out->ftCreationTime = timespec_to_filetime({st.st_ctime, 0});
     const uint64_t sz = st.st_size > 0 ? static_cast<uint64_t>(st.st_size) : 0u;
     out->nFileSizeLow = static_cast<DWORD>(sz & 0xFFFFFFFFull);
     out->nFileSizeHigh = static_cast<DWORD>(sz >> 32u);
@@ -820,7 +779,7 @@ HANDLE open_file(const char* path, DWORD access, DWORD creation) noexcept
         flags |= O_CREAT | O_TRUNC;
     else if (creation == OPEN_ALWAYS)
         flags |= O_CREAT;
-    const int fd = ::open(path, flags | O_CLOEXEC, 0644);
+    const int fd = ::open(wingvin::wide(path).c_str(), flags | O_CLOEXEC, 0644);
     if (fd < 0)
         return INVALID_HANDLE_VALUE;
     auto* fh = new (std::nothrow) FileHandle{fd};
@@ -897,7 +856,7 @@ BOOL close_handle(HANDLE h) noexcept
 
 BOOL delete_file(const char* path) noexcept
 {
-    return path && ::unlink(path) == 0 ? TRUE : FALSE;
+    return path && ::_wunlink(wingvin::wide(path).c_str()) == 0 ? TRUE : FALSE;
 }
 
 BOOL delete_file(const wchar_t* path) noexcept
@@ -915,9 +874,7 @@ BOOL delete_file(const wchar_t* path) noexcept
 BOOL move_file_ex(const std::filesystem::path& from, const std::filesystem::path& to, DWORD /*flags*/) noexcept
 {
     try {
-        const std::string a = from.string();
-        const std::string b = to.string();
-        return !a.empty() && !b.empty() && ::rename(a.c_str(), b.c_str()) == 0 ? TRUE : FALSE;
+        return !from.empty() && !to.empty() && wingvin::replace_file(from.c_str(), to.c_str()) ? TRUE : FALSE;
     } catch (...) {
         return FALSE;
     }

@@ -1,13 +1,16 @@
 // Steps for tests/textures_reload.rs and tests/textures_swap.rs: built-in vise-textures (its own sources, see
 // build.rs) with a fake PengVIn host, a fake VISE host and a title folder holding tiny texture pools.
 #include <runtime.hpp>
+#include <textures_platform.hpp>
 #include <vise.hpp>
 
 #include <pengvin_mod.h>
 
 #include <fcntl.h>
 #include <sys/mman.h>
+#if __has_include(<sys/prctl.h>)
 #include <sys/prctl.h>
+#endif
 #include <unistd.h>
 
 #include <algorithm>
@@ -25,6 +28,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#define MAP_NORESERVE 0
+#endif
 
 extern "C" {
 vise_status_t vise_textures_plugin_init(const vise_host_api_v1* host, vise_plugin_info_v1* info);
@@ -499,12 +506,20 @@ char* map_memory(std::size_t bytes)
 
 std::size_t resident_pages(const char* at, std::size_t bytes)
 {
+#ifdef _WIN32
+    std::vector<wingvin::Page> known(bytes / kPage);
+    if (!wingvin::pages(reinterpret_cast<std::uintptr_t>(at), known.size(), known.data())) {
+        return ~std::size_t{0};
+    }
+    return static_cast<std::size_t>(std::count(known.begin(), known.end(), wingvin::Page::present));
+#else
     std::vector<unsigned char> pages(bytes / kPage);
     if (mincore(const_cast<char*>(at), bytes, pages.data()) != 0) {
         return ~std::size_t{0};
     }
     return static_cast<std::size_t>(
         std::count_if(pages.begin(), pages.end(), [](unsigned char p) { return (p & 1u) != 0u; }));
+#endif
 }
 
 std::uint64_t object_of(int pool) { return 0x7E00'0000'0000u + static_cast<std::uint64_t>(pool) * 0x1C0u; }
@@ -584,8 +599,10 @@ bool pools_swap_beside_sparse_memory()
     CHECK(g_sparse != nullptr && noise != nullptr && g_heap != nullptr);
     std::memset(noise, 0x5A, kNoise);
     std::memset(g_heap, 0x5A, kHeapBytes);
+#ifndef _WIN32
     // Steps below write a few of its pages, and huge ones would bring their neighbours into RAM.
     CHECK(madvise(g_sparse, kSparseBytes, MADV_NOHUGEPAGE) == 0);
+#endif
     add_region(g_sparse, kSparseBytes, PENGVIN_REGION_OWNER_TITLE);
     add_region(noise, kNoise, PENGVIN_REGION_OWNER_HOST);
     add_region(g_heap, kHeapBytes, PENGVIN_REGION_OWNER_TITLE);
@@ -662,11 +679,75 @@ bool a_record_in_another_region_across_two_windows_is_found()
     return true;
 }
 
+#ifdef _WIN32
+extern "C" __declspec(dllimport) void* VirtualAlloc(void*, std::size_t, unsigned long, unsigned long);
+extern "C" __declspec(dllimport) void* CreateFileMappingW(void*, void*, unsigned long, unsigned long, unsigned long,
+                                                           const wchar_t*);
+extern "C" __declspec(dllimport) void* MapViewOfFileEx(void*, unsigned long, unsigned long, unsigned long, std::size_t,
+                                                        void*);
+// Only new memory: VirtualProtect leaves private memory cached and says it succeeded.
+char* map_uncached(std::size_t bytes)
+{
+    return static_cast<char*>(VirtualAlloc(nullptr, bytes, 0x3000u /* MEM_RESERVE | MEM_COMMIT */,
+                                           0x404u /* PAGE_WRITECOMBINE | PAGE_READWRITE */));
+}
+#endif
+
+// In the game Windows is asked about the regions, not the host: what lies below 128 GiB is the title's.
+bool windows_tells_the_titles_memory_from_the_hosts()
+{
+#ifdef _WIN32
+    namespace platform = vise_textures::platform;
+    constexpr std::size_t kBytes = 16u * kPage;
+    constexpr std::uintptr_t kTitleEnd = std::uintptr_t{1} << 37;
+    char* mine = nullptr;
+    char* uncached = nullptr;
+    char* view = nullptr;
+    void* const section = CreateFileMappingW(reinterpret_cast<void*>(~std::uintptr_t{0}), nullptr, 0x04u, 0u, kBytes, nullptr);
+    CHECK(section != nullptr);
+    for (std::uintptr_t at = kTitleEnd / 2u; at < kTitleEnd && !(mine && uncached && view); at += kMiB) {
+        void* const wanted = reinterpret_cast<void*>(at);
+        if (!mine) {
+            mine = static_cast<char*>(VirtualAlloc(wanted, kBytes, 0x3000u, 0x04u));
+        } else if (!uncached) {
+            uncached = static_cast<char*>(VirtualAlloc(wanted, kBytes, 0x3000u, 0x404u));
+        } else {
+            view = static_cast<char*>(MapViewOfFileEx(section, 0x2u /* FILE_MAP_WRITE */, 0u, 0u, kBytes, wanted));
+        }
+    }
+    CHECK(mine != nullptr && uncached != nullptr && view != nullptr);
+    for (char* const at : {mine, uncached, view}) {
+        vise_textures::MEMORY_BASIC_INFORMATION seen{};
+        CHECK(platform::windows_query(reinterpret_cast<std::uintptr_t>(at) + kPage, &seen) == sizeof(seen));
+        CHECK(seen.Owner == PENGVIN_REGION_OWNER_TITLE);
+        CHECK(seen.State == PENGVIN_MEM_COMMIT && seen.Type == PENGVIN_MEM_PRIVATE && seen.Protect == 0x04u);
+        CHECK(reinterpret_cast<char*>(seen.BaseAddress) + seen.RegionSize == at + kBytes);
+    }
+    char* const other = map_memory(kBytes);
+    CHECK(other != nullptr && reinterpret_cast<std::uintptr_t>(other) >= kTitleEnd);
+    vise_textures::MEMORY_BASIC_INFORMATION seen{};
+    CHECK(platform::windows_query(reinterpret_cast<std::uintptr_t>(other), &seen) == sizeof(seen));
+    CHECK(seen.Owner == PENGVIN_REGION_OWNER_HOST && seen.State == PENGVIN_MEM_COMMIT);
+#endif
+    return true;
+}
+
 // mincore calls the pages of the card driver's mappings absent whatever they hold (Linux 6.17 and before). A
 // locked mapping of a file that is not in the page cache looks the same to the search.
 bool a_record_the_kernel_calls_absent_is_found()
 {
     constexpr std::size_t kBytes = 16u * kPage;
+#ifdef _WIN32
+    // Windows marks a driver's uncached memory itself.
+    char* const memory = map_uncached(kBytes);
+    CHECK(memory != nullptr);
+    make_record(memory + 9u * kPage, kTogether + 2);
+    CHECK(resident_pages(memory, kBytes) == 0u);
+    add_region(memory, kBytes, PENGVIN_REGION_OWNER_TITLE);
+    CHECK(read_index(kTogether + 2));
+    CHECK(swapped(reinterpret_cast<const Record*>(memory + 9u * kPage)));
+    return true;
+#else
     const std::string path = (g_root / "absent").string();
     const int file = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     CHECK(file >= 0);
@@ -687,6 +768,7 @@ bool a_record_the_kernel_calls_absent_is_found()
     CHECK(swapped(reinterpret_cast<const Record*>(memory + 9u * kPage)));
     close(file);
     return true;
+#endif
 }
 
 bool a_record_on_the_hosts_heap_is_found()
@@ -707,6 +789,10 @@ bool a_record_on_the_hosts_heap_is_found()
 // Moves pages of the sparse region to swap. False when the host has none, or the kernel keeps them.
 bool page_out(char* at, std::size_t bytes)
 {
+#ifdef _WIN32
+    (void)at, (void)bytes;
+    return false; // a page that is paged out is found once it is back
+#else
     for (int i = 0; i < 50; ++i) {
         if (madvise(at, bytes, MADV_PAGEOUT) != 0) {
             return false;
@@ -717,6 +803,7 @@ bool page_out(char* at, std::size_t bytes)
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     return false;
+#endif
 }
 
 // Records in swapped-out pages amid memory nothing ever wrote, which mincore and MADV_COLD cannot tell apart.
@@ -774,6 +861,7 @@ bool without_a_page_map_the_log_does_not_say_everywhere()
         std::memset(page, 0, kPage);
         return true;
     }
+#ifdef __linux__
     // The /proc files of a process that may not dump core belong to root.
     const int dumpable = prctl(PR_GET_DUMPABLE);
     CHECK(prctl(PR_SET_DUMPABLE, 0) == 0);
@@ -789,6 +877,7 @@ bool without_a_page_map_the_log_does_not_say_everywhere()
         CHECK(!logged("everywhere"));
     }
     CHECK(prctl(PR_SET_DUMPABLE, dumpable) == 0);
+#endif
     // The next try, as the worker makes them.
     CHECK(read_index(kPool));
     CHECK(swapped(record));
@@ -813,8 +902,14 @@ bool a_search_that_misses_reads_nothing_twice()
     CHECK(read_index(kPools - 1));  // it has no record
     const std::string search = last_search();
     std::printf("%s, of %.1f MiB\n", search.c_str(), all);
-    CHECK(search.find("(everywhere, ") != std::string::npos);
-    const std::size_t at = search.find("everywhere, ") + std::strlen("everywhere, ");
+#ifdef _WIN32
+    // Windows does not tell a page that was paged out from one never written, and the log says so.
+    const std::string where = "in all memory in RAM; the kernel does not say what is swapped out, ";
+#else
+    const std::string where = "everywhere, ";
+#endif
+    CHECK(search.find("(" + where) != std::string::npos);
+    const std::size_t at = search.find(where) + where.size();
     const double read = std::strtod(search.c_str() + at, nullptr);
     CHECK(read > 128.0);      // the noise at least
     CHECK(read < all + 1.0);  // windows and parts overlap a little; the known regions alone are over 8 MiB
@@ -872,6 +967,7 @@ const char* vise_textures_swap_test(const char* step, const char* folder)
     STEP(without_a_page_map_the_log_does_not_say_everywhere)
     STEP(a_search_that_misses_reads_nothing_twice)
     STEP(a_shutdown_forgets_the_known_regions)
+    STEP(windows_tells_the_titles_memory_from_the_hosts)
 #undef STEP
     return "no such step";
 }

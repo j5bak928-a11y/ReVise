@@ -6,7 +6,7 @@
 #include <cstring>
 #include <limits>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -356,7 +356,7 @@ std::optional<OggOpusStream> parse(std::span<const std::uint8_t> file)
     return stream;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 // Media Foundation is reached by hand: vise-luau.asi keeps a KERNEL32-only
 // import table, and creating the decoder from its own DLL needs no COM
@@ -747,7 +747,7 @@ std::optional<OggOpusStream> parse_ogg_opus(std::span<const std::uint8_t> file) 
 
 bool opus_decoder_available() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return media_foundation().ready();
 #else
     return true; // PengVIn Linux port: opus-pure is built into libvise

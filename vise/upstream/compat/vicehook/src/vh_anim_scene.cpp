@@ -1,7 +1,7 @@
 #include "vh_anim_scene.hpp"
 #include <vise/game_call.hpp>
 #include <vise_natives.hpp>
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #include <vicehook_platform.hpp>
 #endif
 
@@ -71,13 +71,13 @@ int next_id = 1;
 template<class F>
 bool guarded(const F& fn) noexcept
 {
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
     __try {
         return fn();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     bool ok = false;
     return vise::compat::vh_platform::guarded_call([&] { ok = fn(); }) && ok;
 #else

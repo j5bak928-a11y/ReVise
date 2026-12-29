@@ -7,7 +7,7 @@
 #include <limits>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -21,7 +21,7 @@
 // is the check. VirtualQuery walks the whole run of equal pages around the
 // address: with a runner that keeps the title's memory in one block of several
 // gigabytes, one snapshot of the vehicles took a large part of a frame.
-#if defined(_WIN32) && !defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && !defined(VISE_OS_WINDOWS)
 #define VISE_ENTITY_POOLS_QUERY_MEMORY 1
 #else
 #define VISE_ENTITY_POOLS_QUERY_MEMORY 0

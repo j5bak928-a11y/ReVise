@@ -79,7 +79,7 @@ struct ObjectSpawnNative {
     // True on a thread where the game's functions may be called (the game
     // script thread). Required.
     bool (*thread_ready)() noexcept = nullptr;
-#if !defined(_WIN32) && (defined(__x86_64__) || defined(__amd64__))
+#if !defined(VISE_OS_WINDOWS) && (defined(__x86_64__) || defined(__amd64__))
 #    define VISE_OBJSPAWN_GAME_CALL __attribute__((ms_abi))
 #else
 #    define VISE_OBJSPAWN_GAME_CALL

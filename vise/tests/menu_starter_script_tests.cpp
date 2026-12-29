@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -107,7 +108,13 @@ void test_own_folder_may_be_a_link()
 {
     const Folder f("link");
     fs::create_directories(f.root / "elsewhere");
+#ifdef _WIN32 // a symbolic link needs developer mode there, a junction does not
+    const auto junction = L"mklink /J \"" + (f.root / "user-scripts").make_preferred().wstring() + L"\" \"" +
+                          (f.root / "elsewhere").make_preferred().wstring() + L"\" >nul";
+    CHECK(_wsystem(junction.c_str()) == 0);
+#else
     fs::create_directory_symlink(f.root / "elsewhere", f.root / "user-scripts");
+#endif
     const vise_menu::LuauScriptManager mgr(f.root / "scripts", f.root / "user-scripts");
     CHECK(mgr.create_starter_script().ok);
     CHECK(fs::is_regular_file(f.root / "elsewhere/starter_demo.luau"));

@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -70,7 +70,7 @@ struct vise_vfs_anim_catalog_v1 {
 using vise_vfs_get_anim_catalog_v1_fn =
     const vise_vfs_anim_catalog_v1* (VISE_CUSTOM_ANIM_CALL*)();
 
-#if !defined(_WIN32)
+#if !defined(VISE_OS_WINDOWS)
 // PengVIn port: vise-vfs is built into libvise, whose src/lib.rs exports this.
 extern "C" const vise_vfs_anim_catalog_v1* vise_vfs_get_anim_catalog_v1();
 #endif
@@ -783,7 +783,7 @@ public:
 
     // `force` re-copies the snapshot even when the VFS generation is unchanged.
     [[nodiscard]] bool refresh_from_vfs_dll(bool force = false) {
-#if !defined(_WIN32)
+#if !defined(VISE_OS_WINDOWS)
         // PengVIn: vise-vfs is built into libvise, this library.
         vise_vfs_get_anim_catalog_v1_fn getter = &vise_vfs_get_anim_catalog_v1;
 #else

@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#if defined(__linux__)
+#if defined(VISE_OS_LINUX)
 #  include <ucontext.h>
 #endif
 
@@ -63,7 +63,7 @@ public:
 
     std::size_t active_count() const noexcept;
 
-#if defined(__linux__)
+#if defined(_WIN32) || defined(VISE_OS_LINUX)
     // PengVIn port: the scheduled fiber running on this thread, or null off one. The ViceHook
     // bridge's GetCurrentFiber.
     static const void* running_fiber() noexcept;
@@ -75,7 +75,7 @@ public:
     void clear() noexcept;
 
 private:
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(VISE_OS_LINUX)
     friend struct FiberSchedulerBridge;
 
     enum class SlotState : uint8_t {
@@ -91,7 +91,7 @@ private:
         FiberScheduler* scheduler = nullptr;
 #if defined(_WIN32)
         void* fiber = nullptr;
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
         ucontext_t context{};
         void* stack_base = nullptr;
         std::size_t stack_mapping_size = 0;
@@ -113,7 +113,7 @@ private:
     void* host_fiber_ = nullptr;
     uint32_t host_thread_id_ = 0;
     bool converted_host_thread_ = false;
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
     ucontext_t host_context_{};
 #endif
     bool ticking_ = false;

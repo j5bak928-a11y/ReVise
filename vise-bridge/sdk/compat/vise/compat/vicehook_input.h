@@ -140,7 +140,7 @@ inline bool vh_mouse_eat(uint32_t block_flags, bool over_game, uint32_t bit, boo
     return true;
 }
 
-#ifdef _WIN32 /* PengVIn port: user32 polling; the port reads the host's mouse instead. */
+#ifdef VISE_OS_WINDOWS /* PengVIn port: user32 polling; the port reads the host's mouse instead. */
 inline uint32_t vh_mouse_buttons_from_async() noexcept
 {
     uint32_t bits = 0u;

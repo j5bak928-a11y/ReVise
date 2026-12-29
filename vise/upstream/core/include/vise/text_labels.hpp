@@ -79,7 +79,7 @@ struct TextEntry {
 static_assert(sizeof(TextEntry) == 16u);
 
 #ifndef VISE_GAME_CALL
-#  if defined(__linux__) && defined(__x86_64__)
+#  if defined(VISE_OS_PENGVIN) && defined(__x86_64__)
 #    define VISE_GAME_CALL __attribute__((ms_abi))
 #  else
 #    define VISE_GAME_CALL

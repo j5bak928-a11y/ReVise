@@ -1,6 +1,6 @@
 #include "vh_catalog.hpp"
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 namespace vise::compat {
 PartCatalog read_part_catalog(uint32_t) noexcept
 {

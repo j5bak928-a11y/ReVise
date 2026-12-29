@@ -6,7 +6,7 @@
 #include <new>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -609,7 +609,7 @@ void upsert(std::vector<CustomAnimAsset>& items, CustomAnimAsset asset)
 
 void refresh_snapshot(Catalog& state)
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const HMODULE module = ::GetModuleHandleA("vise-vfs.asi");
     if (module == nullptr)
         return;

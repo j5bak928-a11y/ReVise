@@ -15,7 +15,7 @@
 #include <string>
 #include <string_view>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -31,7 +31,7 @@ extern "C" void vise_core_set_menu_open(int32_t open);
 namespace {
 
 void notify_core_menu_open(bool open) noexcept {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     using SetMenuOpenFn = void(VISE_CALL*)(int32_t);
     static SetMenuOpenFn fn = []() noexcept -> SetMenuOpenFn {
         HMODULE core_mod = GetModuleHandleW(L"vise_core.dll");
@@ -124,7 +124,7 @@ void sync_control_pipe_state(PluginRuntime& rt, bool live_runtime) {
     }
 }
 bool async_key_down(int vk) noexcept {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return vk > 0 && vk < 256 && (GetAsyncKeyState(vk) & 0x8000) != 0;
 #else
     // Row key bindings (Ctrl+K), not the menu toggle: PengVIn's hotkey system owns that.
@@ -480,7 +480,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
         rt->trainer.detach_host();
 
         if (retain_module) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
             HMODULE pinned_mod = nullptr;
             (void)GetModuleHandleExW(
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,

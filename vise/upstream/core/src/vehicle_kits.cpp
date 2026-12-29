@@ -462,7 +462,7 @@ void remove_vehicle_kit(const VehicleKitTables& tables, const VehicleKit& kit) n
 
 // ---- the live game ----------------------------------------------------------
 
-#if (defined(_WIN32) && defined(_MSC_VER) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
 #include <vise/fault_guard.hpp>
 #include <vise/game_call.hpp>
 #include <vise/native_items.hpp>
@@ -470,7 +470,7 @@ void remove_vehicle_kit(const VehicleKitTables& tables, const VehicleKit& kit) n
 #include "hook_memory.hpp"
 #include "native_clothing_memory.hpp"
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #undef exception_code
@@ -489,7 +489,7 @@ namespace {
 
 inline uint64_t kits_now_ms() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return ::GetTickCount64();
 #else
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -573,7 +573,7 @@ void* kit_memory(void* user, std::size_t size) noexcept
         s.pool_tried = true;
         // Offsets reach 4 GiB up from the database: 2 GiB either side of its middle.
         const auto database = reinterpret_cast<uintptr_t>(live_tables().database);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         s.pool = static_cast<uint8_t*>(hook_memory::alloc_near(database + 0x80000000u, pool_size));
 #else
         if (database != 0u) {

@@ -9,7 +9,7 @@
 #include <system_error>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -43,7 +43,7 @@ public:
             if (!ec && !resolved.empty())
                 load_path = resolved;
         }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const auto source_dir = shadow ? load_path.parent_path().parent_path()
                                        : std::filesystem::path{};
         const auto cookie = shadow ? AddDllDirectory(source_dir.c_str()) : nullptr;
@@ -98,9 +98,6 @@ public:
             }
         }
 #else
-        // The flat-load search directory is a Windows DLL concept; Linux only
-        // honors explicit package dependency roots, as it did before packages.
-        (void)extra_dll_dir;
         std::vector<std::filesystem::path> search_dirs;
         const auto add_search_dir = [&search_dirs](const std::filesystem::path& dir) {
             if (dir.empty())
@@ -112,8 +109,22 @@ public:
             if (std::find(search_dirs.begin(), search_dirs.end(), abs_dir) == search_dirs.end())
                 search_dirs.push_back(std::move(abs_dir));
         };
+        add_search_dir(extra_dll_dir);
         for (const auto& dir : extra_search_dirs)
             add_search_dir(dir);
+        // WingVIn port: the loader takes the folders to search, and its errors do not name what is missing.
+        struct SearchFolders {
+            std::vector<void*> cookies;
+            ~SearchFolders() { for (void* cookie : cookies) wingvin_remove_dll_folder(cookie); }
+        } search_folders;
+        for (const auto& dir : search_dirs) {
+            if (void* cookie = wingvin_add_dll_folder(dir.c_str()))
+                search_folders.cookies.push_back(cookie);
+        }
+        if (shadow) {
+            if (void* cookie = wingvin_add_dll_folder(load_path.parent_path().parent_path().c_str()))
+                search_folders.cookies.push_back(cookie);
+        }
 
         // The retry loop is bounded by the libraries it can actually preload,
         // not a fixed count: a plugin with many independent siblings reveals
@@ -210,7 +221,7 @@ public:
 
     ~OfflineModule()
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (module_)
             FreeLibrary(module_);
 #else
@@ -262,7 +273,7 @@ public:
     {
         if (!module_ || !name || name[0] == '\0')
             return nullptr;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         return reinterpret_cast<Function>(
             GetProcAddress(module_, name));
 #else
@@ -278,7 +289,7 @@ public:
     template <typename Function>
     Function own_symbol(const char* name) const noexcept
     {
-#if defined(__GLIBC__) && !defined(_WIN32)
+#if defined(__GLIBC__) && !defined(VISE_OS_WINDOWS)
         // dlsym also searches dependencies. Their entry points belong to
         // different sessions, even when they are visible through this handle.
         if (!module_ || !name || name[0] == '\0')
@@ -302,7 +313,7 @@ public:
 
 private:
     std::filesystem::path path_;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HMODULE module_ = nullptr;
 #else
     void* module_ = nullptr;

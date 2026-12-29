@@ -69,7 +69,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -138,7 +138,7 @@ std::filesystem::path utf8_path(std::string_view utf8)
     return std::filesystem::path(bytes);
 }
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 // Local copies so mmsystem.h is not included: that header pulls winmm.lib in
 // with a pragma, and vise-luau.asi keeps a KERNEL32-only import table.
 constexpr DWORD kSndAsync = 0x0001u;
@@ -206,7 +206,7 @@ bool play_opus_file(PlaySoundWFn play, const std::filesystem::path& file) noexce
 
 void stop_script_audio() noexcept
 {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     // Playback lives in WinMM. Stop it before the script goes away so the wav
     // is not left locked. The module stays loaded: freeing it under SND_ASYNC
     // would race the player thread.
@@ -220,9 +220,9 @@ void stop_script_audio() noexcept
 
 constexpr std::string_view runtime_platform() noexcept
 {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     return "windows";
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
     return "linux";
 #else
     return "unknown";
@@ -235,7 +235,7 @@ class LightweightMutex {
 public:
     void lock() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::AcquireSRWLockExclusive(&lock_);
         owner_tid_.store(::GetCurrentThreadId(), std::memory_order_release);
 #else
@@ -247,7 +247,7 @@ public:
 
     bool try_lock_for(uint32_t timeout_ms) noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const auto deadline = std::chrono::steady_clock::now() +
                               std::chrono::milliseconds(timeout_ms);
         while (!::TryAcquireSRWLockExclusive(&lock_)) {
@@ -268,7 +268,7 @@ public:
 
     void unlock() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         owner_tid_.store(0u, std::memory_order_release);
         ::ReleaseSRWLockExclusive(&lock_);
 #else
@@ -280,7 +280,7 @@ public:
 
     bool owned_by_current_thread() const noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const DWORD tid = ::GetCurrentThreadId();
         return tid != 0u && owner_tid_.load(std::memory_order_acquire) == tid;
 #else
@@ -290,7 +290,7 @@ public:
     }
 
 private:
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     SRWLOCK lock_ = SRWLOCK_INIT;
     std::atomic<DWORD> owner_tid_{0u};
 #else
@@ -311,7 +311,7 @@ private:
 
 std::uint64_t current_thread_token() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return static_cast<std::uint64_t>(::GetCurrentThreadId());
 #else
     const pthread_t self = ::pthread_self();
@@ -465,7 +465,7 @@ using CoreGetApiFn = int(VISE_CALL*)(void* out_api, uint32_t api_size);
 {
     if (symbol_name == nullptr)
         return nullptr;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HMODULE core = ::GetModuleHandleW(L"vise_core.dll");
     if (!core)
         return nullptr;
@@ -984,7 +984,7 @@ struct DevReloadJob {
 struct DevBridgeState {
     DevBridgeState() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::InitializeSRWLock(&lock);
         ::InitializeConditionVariable(&cv);
 #endif
@@ -992,7 +992,7 @@ struct DevBridgeState {
 
     void lock_state() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::AcquireSRWLockExclusive(&lock);
 #else
         lock.lock();
@@ -1001,7 +1001,7 @@ struct DevBridgeState {
 
     void unlock_state() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::ReleaseSRWLockExclusive(&lock);
 #else
         lock.unlock();
@@ -1010,7 +1010,7 @@ struct DevBridgeState {
 
     void wake_all() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::WakeAllConditionVariable(&cv);
 #else
         cv.notify_all();
@@ -1021,7 +1021,7 @@ struct DevBridgeState {
     {
         const auto deadline =
             std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         ::AcquireSRWLockExclusive(&lock);
         while (!done_flag) {
             const auto now = std::chrono::steady_clock::now();
@@ -1042,7 +1042,7 @@ struct DevBridgeState {
 #endif
     }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     SRWLOCK lock = SRWLOCK_INIT;
     CONDITION_VARIABLE cv = CONDITION_VARIABLE_INIT;
 #else
@@ -1887,7 +1887,7 @@ constexpr std::size_t max_picture_name_bytes = 255u;
 // filesystem is (Windows), exact on case-sensitive filesystems.
 bool same_module_identity(std::string_view lhs, std::string_view rhs) noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (lhs.size() != rhs.size())
         return false;
     for (std::size_t i = 0u; i < lhs.size(); ++i) {
@@ -1964,7 +1964,7 @@ ModuleVersion hash_module_source(const std::string& source)
 // folder or a file that is gone: those take the full resolve.
 std::optional<ModuleQuickStamp> module_quick_stamp(const std::filesystem::path& file) noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     WIN32_FILE_ATTRIBUTE_DATA data{};
     if (!GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data))
         return std::nullopt;
@@ -1977,18 +1977,12 @@ std::optional<ModuleQuickStamp> module_quick_stamp(const std::filesystem::path& 
         data.ftLastWriteTime.dwLowDateTime);
     return stamp;
 #else
-    struct stat info{};
-    if (::lstat(file.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
+    wingvin::FileInfo info;
+    if (!wingvin::file_info(file.c_str(), info) || info.folder || info.link)
         return std::nullopt;
     ModuleQuickStamp stamp;
-    stamp.size = static_cast<std::uint64_t>(info.st_size);
-#if defined(__APPLE__)
-    stamp.modified = static_cast<std::int64_t>(info.st_mtimespec.tv_sec) * 1000000000 +
-                     info.st_mtimespec.tv_nsec;
-#else
-    stamp.modified = static_cast<std::int64_t>(info.st_mtim.tv_sec) * 1000000000 +
-                     info.st_mtim.tv_nsec;
-#endif
+    stamp.size = info.size;
+    stamp.modified = info.modified;
     return stamp;
 #endif
 }
@@ -1996,13 +1990,13 @@ std::optional<ModuleQuickStamp> module_quick_stamp(const std::filesystem::path& 
 // A plain folder: no link, no reparse point. One attribute read, without opening it.
 bool module_folder_plain(const std::filesystem::path& folder) noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const DWORD attributes = GetFileAttributesW(folder.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 #else
-    struct stat info{};
-    return ::lstat(folder.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+    wingvin::FileInfo info;
+    return wingvin::file_info(folder.c_str(), info) && info.folder && !info.link;
 #endif
 }
 
@@ -2211,7 +2205,7 @@ public:
 
     void stop() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (stop_event_ != nullptr)
             ::SetEvent(stop_event_);
         if (watcher_.joinable())
@@ -2229,7 +2223,7 @@ public:
 
     void notify_dir_activity() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (wake_event_ != nullptr)
             ::SetEvent(wake_event_);
 #endif
@@ -2262,7 +2256,7 @@ public:
         if (!initialized_)
             return;
         const double step = (std::isfinite(dt) && dt > 0.0) ? dt : 0.0;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         // Live frames run at dt ~ 0.004..0.05s and rely exclusively on the zero-syscall
         // FindFirstChangeNotificationW background watcher. Large synthetic ticks (e.g.
         // offline test dispatch(0.25)) refresh deterministically once per tick.
@@ -2326,7 +2320,7 @@ private:
 
     void ensure_watcher_started() noexcept
     {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (watcher_.joinable())
             return;
         try {
@@ -2347,7 +2341,7 @@ private:
 #endif
     }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     void publish_from_disk_background() noexcept
     {
         try {
@@ -11107,7 +11101,7 @@ int Script::audio_play(lua_State* vm)
     }
     const bool is_opus = lowercase_extension(*target) == ".opus";
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     const PlaySoundWFn play = play_sound_w();
     BOOL played = FALSE;
     if (play != nullptr) {
@@ -18682,7 +18676,7 @@ std::vector<vise::luau::VehicleAddon> Script::vehicle_addons_for(lua_State* vm)
         const std::filesystem::path primary = vise::luau::vehicle_addon_root_for_scripts_dir(
             self.runtime_->directory->directory());
         std::filesystem::path fallback;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const vise_host_api_v1* raw_host = self.runtime_->host.get();
         if (raw_host != nullptr &&
             raw_host->size >= offsetof(vise_host_api_v1, target_image) + sizeof(raw_host->target_image) &&
@@ -19588,7 +19582,7 @@ static vise_status_t watch_scripts(vise_str_view_t directory, vise_str_view_t ro
         std::filesystem::path path(std::u8string(utf8.begin(), utf8.end()));
         if (!path.is_absolute())
             return VISE_ERR_INVALID_ARG;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         const auto drive = path.root_name().native();
         if (drive.size() != 2 || drive[1] != L':')
             return VISE_ERR_INVALID_ARG;

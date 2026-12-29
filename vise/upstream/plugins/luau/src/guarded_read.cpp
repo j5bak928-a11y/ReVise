@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
-#if defined(__linux__)
+#if defined(VISE_OS_LINUX)
 #include <atomic>
 #include <cerrno>
 #endif
@@ -15,7 +15,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
 #include <fcntl.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -25,7 +25,7 @@
 
 namespace vise::luau {
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(_WIN32) || defined(VISE_OS_LINUX)
 
 namespace {
 
@@ -46,52 +46,16 @@ constexpr std::uint64_t highest_address = 0x00FFFFFFFFFFFFFFull;
 // readable run it started in, so callers ask again for the rest.
 #if defined(_WIN32)
 
-// Copies `count` bytes. Only the MSVC SEH path can swallow a fault: the page may
-// still go away after VirtualQuery said it was readable. MinGW has no __try in
-// C++, so it copies directly; callers still refuse guard pages and holes first.
-#if defined(_MSC_VER)
-__declspec(noinline) bool seh_copy_bytes(void* dst, const void* src, std::size_t count) noexcept
-{
-    __try {
-        ::memcpy(dst, src, count);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
-#else
-bool seh_copy_bytes(void* dst, const void* src, std::size_t count) noexcept
-{
-    ::memcpy(dst, src, count);
-    return true;
-}
-#endif
-
+// The kernel copies, so a hole, a page that goes away meanwhile and another thread's guard page all fail the read; the
+// guard stays. Not VirtualQuery first: it goes through the region's pages up to its end, 2 ms for each GiB of heap.
 std::size_t copy_some(std::uintptr_t cursor, char* out, std::size_t want) noexcept
 {
-    constexpr DWORD readable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
-                               PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
-                               PAGE_EXECUTE_WRITECOPY;
-    // Ask first: a guard page must not be touched (the read would take the guard away
-    // from the thread that owns it), and this bounds the copy to one region.
-    MEMORY_BASIC_INFORMATION mbi{};
-    if (VirtualQuery(reinterpret_cast<const void*>(cursor), &mbi, sizeof(mbi)) == 0)
+    constexpr std::size_t page = 0x1000u;
+    const std::size_t count = std::min(want, page - static_cast<std::size_t>(cursor & (page - 1u)));
+    SIZE_T copied = 0u;
+    if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(cursor), out, count, &copied))
         return 0u;
-    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0u ||
-        (mbi.Protect & readable) == 0u) {
-        return 0u;
-    }
-    const std::uintptr_t region_end =
-        reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
-    if (region_end <= cursor)
-        return 0u;
-
-    // Clamped to this region so the next page, which may be a guard or a hole, is
-    // never touched here. A fault while copying fails the read instead of escaping.
-    const std::size_t count = std::min(want, static_cast<std::size_t>(region_end - cursor));
-    if (count == 0u || !seh_copy_bytes(out, reinterpret_cast<const void*>(cursor), count))
-        return 0u;
-    return count;
+    return copied;
 }
 #else
 // Set once the kernel has refused process_vm_readv itself, so later reads go straight to

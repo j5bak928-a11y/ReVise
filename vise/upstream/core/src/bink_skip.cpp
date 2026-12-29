@@ -13,7 +13,7 @@
 #include <thread>
 #include <unordered_map>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -216,7 +216,7 @@ bool bink_skip_world_entered() noexcept
     return g_world_entered.load(std::memory_order_acquire);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 namespace {
 

@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -142,7 +142,7 @@ namespace {
     return json;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 constexpr DWORD kPipeRejectRemoteClients = 0x00000008u;
 constexpr DWORD kSddlRevision1 = 1u;
@@ -418,7 +418,7 @@ std::string execute_control_pipe_request(const ControlPipeRequest& req,
     }
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 LocalPipeSecurityDescriptor::~LocalPipeSecurityDescriptor() noexcept {
     reset();

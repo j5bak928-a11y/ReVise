@@ -9,7 +9,7 @@
 #include <limits>
 #include <system_error>
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #  include <cerrno>
 #  include <signal.h>
 #  include <unistd.h>
@@ -64,7 +64,7 @@ PluginLoadDiagnostic error(const std::filesystem::path& path, PluginLoadError ki
 
 uint32_t process_id() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return GetCurrentProcessId();
 #else
     return static_cast<uint32_t>(getpid());
@@ -75,7 +75,7 @@ bool process_has_exited(uint32_t pid) noexcept
 {
     if (pid == 0 || pid == process_id())
         return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto process = OpenProcess(SYNCHRONIZE, FALSE, pid);
     if (!process)
         return GetLastError() == ERROR_INVALID_PARAMETER;
@@ -325,7 +325,7 @@ PluginLoadDiagnostic PluginManager::load(LoadedPlugin& plugin, bool use_shadow, 
         ? prepare_vicehook_() : ViceHookProvider::bridge;
     const bool delegated = provider == ViceHookProvider::upstream;
     std::string import_error;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     // Upstream may have loaded a copy from mods/ or its reload directory.
     const bool resident = delegated && GetModuleHandleW(source.filename().c_str());
     if (delegated && !resident && !detail::imports_vicehook(target, source, &import_error))

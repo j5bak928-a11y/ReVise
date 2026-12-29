@@ -8,7 +8,7 @@
 //   0x04465310  SCRIPT::_SUBMIT_SCRIPT_EVENT            args: data*, script type object* (+0x10 type info:
 //               +0x18 u32 type name hash, +0x70 u16 size); queues the event through 0x012CB120.
 #include <vise/native_counter.hpp>
-#if (defined(_WIN32) && defined(_MSC_VER) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS) && defined(_M_X64)) || defined(PENGVIN_NATIVE)
 #include <vise/fault_guard.hpp>
 #include <vise/game_call.hpp>
 #include <vise/jump_hook.hpp>

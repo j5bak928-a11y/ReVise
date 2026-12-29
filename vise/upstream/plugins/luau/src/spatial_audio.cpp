@@ -8,7 +8,7 @@
 #include <numbers>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -196,7 +196,7 @@ float filter_frequency(float cutoff_hz, std::uint32_t sample_rate) noexcept
     return static_cast<float>(2.0 * std::sin(kPi * static_cast<double>(cutoff_hz) / sample_rate));
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 namespace {
 
 using CreateWithVersionFn = HRESULT(WINAPI*)(IXAudio2**, UINT32, XAUDIO2_PROCESSOR, DWORD);

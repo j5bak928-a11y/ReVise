@@ -6,7 +6,7 @@
 #include <optional>
 #include <set>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -14,7 +14,7 @@
 #    define NOMINMAX
 #  endif
 #  include <windows.h>
-#  ifdef _MSC_VER
+#  ifdef VISE_OS_WINDOWS
 #    include <intrin.h>
 #    define VISE_SAVE_BLOB_CALLER() _ReturnAddress()
 #  else
@@ -287,7 +287,7 @@ void reset()
 
 } // namespace save_blob_state
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 namespace {
 
@@ -1454,7 +1454,7 @@ std::uint64_t save_blob_story_write_count() noexcept
     return g_story_writes.load(std::memory_order_relaxed);
 }
 
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
 
 // PengVIn: install_save_blob, save_blob_installed and save_blob_story_write_count are in
 // port/save_blob_platform.cpp, on the host's saves API.
@@ -1493,7 +1493,7 @@ const char* install_save_blob_1021(std::uint64_t image_base, const SaveBlobTitle
                                    void* main_module, void* native_module, SaveBlobLog log,
                                    std::uint32_t query_api_impl_rva) noexcept
 {
-#if defined(_WIN32) && VISE_NEAR_HOOK_WIN64
+#if defined(VISE_OS_WINDOWS) && VISE_NEAR_HOOK_WIN64
     // Darner may restore SizeOfImage, so neither a larger image nor a
     // readable import directory is required for a native title.
     void* owner = native_module;

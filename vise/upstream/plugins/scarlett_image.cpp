@@ -1,6 +1,6 @@
 #include "scarlett_image.hpp"
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 #include <pengvin_host.hpp>
 #include <chrono>
 
@@ -95,7 +95,7 @@ bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
     if (!is_readable_region(addr, len)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
         return true;

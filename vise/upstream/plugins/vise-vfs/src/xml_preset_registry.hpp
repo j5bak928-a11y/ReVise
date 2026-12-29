@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -722,7 +722,7 @@ inline void collect_manifests(const std::filesystem::path& dir,
 }
 
 [[nodiscard]] inline bool replace_file(const std::filesystem::path& tmp, const std::filesystem::path& dest) {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     if (MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
         return true;
     }

@@ -14,7 +14,7 @@
 #include <thread>
 #include <utility>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -163,7 +163,7 @@ struct CrumpleDepthScope {
 };
 
 struct LastErrorGuard {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     DWORD saved = GetLastError();
     ~LastErrorGuard() noexcept { SetLastError(saved); }
 #else

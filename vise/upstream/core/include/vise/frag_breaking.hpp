@@ -56,7 +56,7 @@ inline constexpr uint32_t cache_next_part_offset = 0x478u;  // part's cache -> t
 // The most parts walked, so a damaged list can't hold the game up.
 inline constexpr uint32_t frag_parts_max = 256u;
 
-#if !defined(_WIN32) && (defined(__x86_64__) || defined(__amd64__))
+#if !defined(VISE_OS_WINDOWS) && (defined(__x86_64__) || defined(__amd64__))
 #    define VISE_FRAG_GAME_CALL __attribute__((ms_abi))
 #else
 #    define VISE_FRAG_GAME_CALL

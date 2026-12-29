@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -182,7 +182,7 @@ void set_sony_pad_for_tests(const SonyPadState* state) noexcept
     g_test_pad_on.store(state != nullptr, std::memory_order_release);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 namespace {
 

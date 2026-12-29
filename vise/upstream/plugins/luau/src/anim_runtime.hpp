@@ -141,7 +141,7 @@ struct AnimPlayOptions {
     float rot[3]{};
 };
 
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
 #pragma warning(push)
 #pragma warning(disable : 4324)
 #endif
@@ -153,7 +153,7 @@ struct PendingAnimPlay {
     double timeout_sec = kDefaultPlayTimeoutSec;
     double elapsed_sec = 0.0;
 };
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
 #pragma warning(pop)
 #endif
 

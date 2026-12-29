@@ -6,6 +6,11 @@
 #include <cstddef>
 #include <cstring>
 
+#ifdef _WIN32
+#include <wingvin_near.h>
+#include <wingvin_region.h>
+#endif
+
 namespace {
 
 pengvin_host_api_t g_real{};
@@ -49,6 +54,63 @@ bool patch_live(uintptr_t ctx, uintptr_t addr, const uint8_t* expected, const ui
     return g_real.memory_ext.patch_live(ctx, addr, expected, new_bytes, len);
 }
 
+#ifdef _WIN32
+// WingVIn finds no memory near the title once that has filled up: give it a piece VISE kept, and ask again. Another
+// thread can take the piece first, so a few times.
+constexpr size_t kNearPieces = 512u; // 32 MiB of address space, two pieces a hook
+constexpr int kNearTries = 8;
+
+uint32_t detour_install(uintptr_t ctx, const pengvin_detour_desc_t* desc, uint64_t* out_handle)
+{
+    uint32_t status = g_real.detours.install(ctx, desc, out_handle);
+    for (int i = 0; i < kNearTries && status == PENGVIN_HOOK_NO_MEMORY && wingvin_near_give(); ++i)
+        status = g_real.detours.install(ctx, desc, out_handle);
+    return status;
+}
+
+uintptr_t near_alloc(uintptr_t ctx, size_t len, uint32_t access)
+{
+    uintptr_t at = g_real.code.near_alloc(ctx, len, access);
+    for (int i = 0; i < kNearTries && at == 0u && wingvin_near_give(); ++i)
+        at = g_real.code.near_alloc(ctx, len, access);
+    return at;
+}
+
+uintptr_t alloc_near_stub(const uint8_t* code, size_t len)
+{
+    uintptr_t at = g_real.hooks.alloc_near_stub(code, len);
+    for (int i = 0; i < kNearTries && at == 0u && wingvin_near_give(); ++i)
+        at = g_real.hooks.alloc_near_stub(code, len);
+    return at;
+}
+
+// WingVIn looks up to 4096 regions ahead for each address that is not the title's, so a walk over the process (as
+// vise-textures does to find the title's pool records) took minutes. Windows itself is asked first, and WingVIn only
+// about what can be the title's: all of that lies below kTitleSpaceEnd. The answers are the ones WingVIn gives.
+constexpr uintptr_t kTitleSpaceEnd = uintptr_t{1} << 37;
+
+bool regions_query(uintptr_t ctx, uintptr_t addr, pengvin_memory_region_t* out)
+{
+    wingvin_region_t seen;
+    if (out == nullptr || out->size < sizeof(*out) || !wingvin_region(addr, seen))
+        return g_real.regions.query(ctx, addr, out);
+    const bool in_title_space = addr < kTitleSpaceEnd;
+    if (seen.kind == PENGVIN_MEM_IMAGE || (in_title_space && seen.state == PENGVIN_MEM_COMMIT))
+        return g_real.regions.query(ctx, addr, out);
+    out->owner = seen.state == PENGVIN_MEM_FREE ? 0u
+                 : in_title_space               ? PENGVIN_REGION_OWNER_TITLE // reserved, by it or for it
+                                                : PENGVIN_REGION_OWNER_HOST;
+    out->base = seen.base;
+    out->allocation_base = seen.allocation_base;
+    out->region_size = seen.end - seen.base;
+    out->state = seen.state;
+    out->protect = seen.protect;
+    out->allocation_protect = seen.allocation_protect;
+    out->kind = seen.kind;
+    return true;
+}
+#endif
+
 template <typename Fn>
 void stand_aside(Fn*& call, Fn* ours)
 {
@@ -74,6 +136,15 @@ const pengvin_host_api_t* pengvin_vise_host_catching_faults(const pengvin_host_a
     stand_aside(copy.memory.is_readable, &is_readable);
     stand_aside(copy.memory_ext.run_guarded, &run_guarded);
     stand_aside(copy.memory_ext.patch_live, &patch_live);
+#ifdef _WIN32
+    stand_aside(copy.detours.install, &detour_install);
+    stand_aside(copy.code.near_alloc, &near_alloc);
+    stand_aside(copy.hooks.alloc_near_stub, &alloc_near_stub);
+    stand_aside(copy.regions.query, &regions_query);
+    // The title's image, also when this host does not say yet where it is (1.0.2.1 with its fixed base).
+    (void)wingvin_near_keep(host->title_base ? static_cast<uintptr_t>(host->title_base) : uintptr_t{0x140000000},
+                            host->title_image_size ? host->title_image_size : size_t{0x0B200000}, kNearPieces);
+#endif
     g_table = copy;
     return &g_table;
 }

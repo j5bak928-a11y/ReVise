@@ -123,7 +123,7 @@ void spatial_stop_all(const void* owner) noexcept;
 // next spatial_play opens XAudio2 again. Not from an XAudio2 callback.
 void spatial_shutdown() noexcept;
 
-#if !defined(_WIN32)
+#if !defined(VISE_OS_WINDOWS)
 // PengVIn Linux port: the host audio calls behind vise.audio.*. In place of
 // XAudio2, every spatial sound (play_at and engine loops alike) is mixed here
 // with spatial_mix, the owner's ears and XAudio2's low-pass, into one stereo

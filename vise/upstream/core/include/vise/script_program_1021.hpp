@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -32,7 +32,7 @@ struct ScriptProgramInfo {
     uint32_t first_entry_arg_count = 0;
 };
 
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
 // Sorted table of loaded programs in the 1.0.2.1 image.
 inline constexpr uintptr_t kLoadedScrProgramsArrayRva = 0x0AB76980u;
 inline constexpr uintptr_t kLoadedScrProgramsCountRva = 0x0AB76988u;
@@ -245,7 +245,7 @@ struct ScriptProgramView {
 inline bool inspect_loaded_program_1021(uintptr_t base, uint32_t hash, ScriptProgramInfo& info,
                                         ProgramEntryRecord* entries = nullptr,
                                         uint32_t capacity = 0) noexcept {
-#if defined(_WIN32) && defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS)
     __try {
         return ScriptProgramView{loaded_program_1021(base, hash)}.entries(hash, info, entries, capacity);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -276,7 +276,7 @@ inline bool inspect_loaded_program_1021(uintptr_t base, uint32_t hash, ScriptPro
 #endif
 }
 
-#if defined(_WIN32) && defined(_MSC_VER) && defined(__clang__)
+#if defined(VISE_OS_WINDOWS) && defined(VISE_OS_WINDOWS) && defined(__clang__)
 #pragma clang diagnostic pop
 #endif
 

@@ -947,7 +947,7 @@ private:
     static int32_t VISE_CALL api_get_price(void* ctx, uint32_t item_hash, uint32_t* out_price) noexcept;
     static int32_t VISE_CALL api_has_part(void* ctx, uint32_t part_hash) noexcept;
 
-#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
     using PsoReaderFn = uint64_t(VISE_GAME_CALL*)(void** file, void* out, uint64_t flag);
     static uint64_t VISE_GAME_CALL copy_detour(void** file, void* out, uint64_t flag) noexcept;
     static uint64_t VISE_GAME_CALL fix_detour(void** file, void* out, uint64_t flag) noexcept;
@@ -976,7 +976,7 @@ private:
 
     InlineHook copy_hook_{};
     InlineHook fix_hook_{};
-#if (defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
+#if (defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))) || defined(PENGVIN_NATIVE)
     std::atomic<uint32_t> copy_entered_{0u};
     std::atomic<void*> copy_trampoline_{nullptr};
     std::atomic<void*> fix_trampoline_{nullptr};

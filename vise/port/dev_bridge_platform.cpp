@@ -458,7 +458,7 @@ void write_port_file(uint16_t port, uint16_t selected, bool fallback, const std:
         if (ok)
             (void)::fsync(fd);
         (void)::close(fd);
-        if (!ok || ::rename(tmp.c_str(), g_port_file.c_str()) != 0)
+        if (!ok || !wingvin::replace_file(std::filesystem::path(tmp).c_str(), std::filesystem::path(g_port_file).c_str()))
             (void)::unlink(tmp.c_str());
     } catch (...) {
     }

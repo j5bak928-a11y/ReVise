@@ -15,7 +15,7 @@
 #  define WIN32_LEAN_AND_MEAN
 #  define NOMINMAX
 #  include <windows.h>
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
 #  include <elf.h>
 #endif
 
@@ -295,7 +295,7 @@ PluginBinary inspect(BinaryFile& file)
     return has_shvi > 0 ? PluginBinary::shvi : PluginBinary::plain;
 }
 
-#elif defined(__linux__)
+#elif defined(VISE_OS_LINUX)
 PluginBinary inspect(BinaryFile& file)
 {
     Elf64_Ehdr elf{};

@@ -2,6 +2,10 @@
 
 #include "pengvin_host.hpp"
 
+#ifdef _WIN32
+#include <wingvin_region.h>
+#endif
+
 #include <fcntl.h>
 #include <smmintrin.h>
 #include <sys/mman.h>
@@ -47,6 +51,34 @@ std::size_t VirtualQuery(const void* address, MEMORY_BASIC_INFORMATION* out, std
 }
 
 namespace platform {
+
+#ifdef _WIN32
+std::size_t windows_query(std::uintptr_t at, MEMORY_BASIC_INFORMATION* out) noexcept
+{
+    wingvin_region_t region;
+    if (!wingvin_region(at, region))
+        return 0u;
+    const bool title = at < (std::uintptr_t{1} << 37);
+    out->BaseAddress = reinterpret_cast<void*>(region.base);
+    out->AllocationBase = reinterpret_cast<void*>(region.allocation_base);
+    out->RegionSize = region.end - region.base;
+    out->State = region.state;
+    // page_runs tells uncached memory apart, and it is searched last.
+    out->Protect = title ? region.protect & ~(PAGE_WRITECOMBINE | PAGE_NOCACHE) : region.protect;
+    out->Type = title && region.kind == PENGVIN_MEM_MAPPED ? MEM_PRIVATE : region.kind;
+    out->Owner = title ? PENGVIN_REGION_OWNER_TITLE : PENGVIN_REGION_OWNER_HOST;
+    return sizeof(*out);
+}
+#endif
+
+std::size_t walk_query(std::uintptr_t at, MEMORY_BASIC_INFORMATION* out) noexcept
+{
+#if defined(_WIN32) && !defined(VISE_TEXTURES_TEST_REGIONS)
+    return windows_query(at, out);
+#else
+    return VirtualQuery(reinterpret_cast<const void*>(at), out, sizeof(*out));
+#endif
+}
 
 const char* missing() noexcept
 {
@@ -112,52 +144,21 @@ void add_run(std::vector<PageRun>& out, std::uintptr_t begin, std::uintptr_t end
         out.push_back({begin, end, driver});
 }
 
-// The kernel's copy refuses a driver's mapping (VM_PFNMAP, VM_IO) with EFAULT. Only for a page in RAM: another
-// would be faulted in.
-bool present_page_is_driver(std::uintptr_t at) noexcept
+void chunk_runs(std::uintptr_t begin, std::uintptr_t end, std::vector<PageRun>& out, std::vector<PageRun>& absent,
+                wingvin::Known& known)
 {
-    std::uint64_t word = 0u;
-    const iovec into{&word, sizeof(word)};
-    const iovec from{reinterpret_cast<void*>(at), sizeof(word)};
-    return process_vm_readv(getpid(), &into, 1u, &from, 1u, 0u) < 0 && errno == EFAULT;
-}
-
-// MADV_COLD does nothing to pages that are not in RAM, and refuses a driver's mapping, as locked and hugetlb
-// memory, with EINVAL. Any refusal means that mincore's "absent" is not to be trusted.
-bool absent_pages_are_ordinary(std::uintptr_t begin, std::uintptr_t end) noexcept
-{
-    return madvise(reinterpret_cast<void*>(begin), end - begin, MADV_COLD) == 0;
-}
-
-void chunk_runs(std::uintptr_t begin, std::uintptr_t end, std::vector<PageRun>& out, std::vector<PageRun>& absent)
-{
-    std::array<unsigned char, kChunk / kPage> resident;
-    if (mincore(reinterpret_cast<void*>(begin), end - begin, resident.data()) != 0) {
-        if (errno != ENOMEM) {
-            add_run(out, begin, end, false);  // the kernel does not say: read it
-        } else if (end - begin > kPage) {
-            // Part of it is not mapped (any more).
-            const std::uintptr_t middle = begin + (end - begin) / kPage / 2u * kPage;
-            chunk_runs(begin, middle, out, absent);
-            chunk_runs(middle, end, out, absent);
-        }
+    std::array<wingvin::Page, kChunk / kPage> pages;
+    const std::size_t count = (end - begin) / kPage;
+    if (!wingvin::pages(begin, count, pages.data(), &known)) {
+        add_run(out, begin, end, false);  // Windows does not say: read it
         return;
     }
-    const std::size_t pages = (end - begin) / kPage;
-    for (std::size_t first = 0u; first < pages;) {
-        const bool present = (resident[first] & 1u) != 0u;
-        std::size_t last = first + 1u;
-        while (last < pages && ((resident[last] & 1u) != 0u) == present)
-            ++last;
-        const std::uintptr_t from = begin + first * kPage;
-        const std::uintptr_t to = begin + last * kPage;
-        if (present)
-            add_run(out, from, to, present_page_is_driver(from));
-        else if (!absent_pages_are_ordinary(from, to))
-            add_run(out, from, to, true);
-        else
-            add_run(absent, from, to, false);
-        first = last;
+    for (std::size_t i = 0u; i < count; ++i) {
+        const std::uintptr_t at = begin + i * kPage;
+        if (pages[i] == wingvin::Page::present || pages[i] == wingvin::Page::uncached)
+            add_run(out, at, at + kPage, pages[i] == wingvin::Page::uncached);
+        else if (pages[i] == wingvin::Page::absent)
+            add_run(absent, at, at + kPage, false);
     }
 }
 
@@ -184,44 +185,21 @@ __attribute__((target("sse4.1"))) std::size_t copy_blocks_streaming(void* dst, c
 
 void page_runs(std::uintptr_t begin, std::uintptr_t end, std::vector<PageRun>& out, std::vector<PageRun>& absent)
 {
+    wingvin::Known known;
     while (begin < end) {
         const std::uintptr_t next = std::min(end, (begin / kChunk + 1u) * kChunk);
-        chunk_runs(begin, next, out, absent);
+        chunk_runs(begin, next, out, absent, known);
         begin = next;
     }
 }
 
-PageMap::PageMap() noexcept : file_(open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC)) {}
+PageMap::PageMap() noexcept = default;
+PageMap::~PageMap() = default;
 
-PageMap::~PageMap()
+// Windows does not tell a page that was paged out from one never written.
+bool PageMap::written_runs(std::uintptr_t, std::uintptr_t, std::vector<PageRun>&)
 {
-    if (file_ >= 0)
-        close(file_);
-}
-
-bool PageMap::written_runs(std::uintptr_t begin, std::uintptr_t end, std::vector<PageRun>& out)
-{
-    constexpr std::uint64_t kInRam = 1ull << 63u;
-    constexpr std::uint64_t kSwappedOut = 1ull << 62u;
-    constexpr std::size_t kEntries = 8192u;  // 64 KiB, for 32 MiB of memory
-    if (file_ < 0)
-        return false;
-    entries_.resize(kEntries);
-    while (begin < end) {
-        const std::size_t want = std::min<std::size_t>(kEntries, (end - begin) / kPage) * sizeof(std::uint64_t);
-        const ssize_t got = pread(file_, entries_.data(), want, static_cast<off_t>(begin / kPage * sizeof(std::uint64_t)));
-        if (got < 0 && errno == EINTR)
-            continue;
-        if (got < static_cast<ssize_t>(sizeof(std::uint64_t)))
-            return false;
-        const std::size_t pages = static_cast<std::size_t>(got) / sizeof(std::uint64_t);
-        for (std::size_t i = 0u; i < pages; ++i) {
-            if ((entries_[i] & (kInRam | kSwappedOut)) != 0u)
-                add_run(out, begin + i * kPage, begin + (i + 1u) * kPage, false);
-        }
-        begin += pages * kPage;
-    }
-    return true;
+    return false;
 }
 
 bool reads_uncached(std::uintptr_t at, void* scratch) noexcept

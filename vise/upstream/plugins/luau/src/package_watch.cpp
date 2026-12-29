@@ -82,7 +82,7 @@ bool status_is_reparse(const std::filesystem::file_status& status) noexcept
 {
     if (std::filesystem::is_symlink(status))
         return true;
-#if defined(_MSC_VER)
+#if defined(_WIN32) && defined(_MSVC_STL_VERSION)
     // Mount points. Other NT reparse tags are not a distinct file_type.
     return status.type() == std::filesystem::file_type::junction;
 #else

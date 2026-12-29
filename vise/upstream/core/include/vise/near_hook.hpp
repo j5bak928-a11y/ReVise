@@ -9,7 +9,7 @@
 
 // NearHook only installs on Windows x64; elsewhere install() fails, and the
 // fields only that build uses are left out.
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
 #  define VISE_NEAR_HOOK_WIN64 1
 #else
 #  define VISE_NEAR_HOOK_WIN64 0

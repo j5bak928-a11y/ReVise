@@ -1,7 +1,7 @@
 #pragma once
 
 #include "menu_ui.hpp"
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include "overlay_d3d11.hpp"
 #include "overlay_dx12.hpp"
 #else
@@ -15,7 +15,7 @@
 
 namespace vise_menu {
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // Picks the renderer for the runner it finds itself in:
 //   * Wine / Proton on a D3D12-only runner: the DX12 overlay (a layered D3D11
 //     window plus a flip-model swap chain is not possible under DXVK, so the

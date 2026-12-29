@@ -74,6 +74,10 @@
 #include "input_keys.hpp"
 #include "input_pad.hpp"
 #include "native_items_platform.hpp"
+#ifdef _WIN32
+#include <wingvin_near.h>
+#include <wingvin_plugins.h>
+#endif
 #include "overlay_ui.hpp"
 #include "host_faults.hpp"
 #include "pengvin_host.hpp"
@@ -90,6 +94,7 @@
 #include "phone_social_platform.hpp"
 #include "save_blob_platform.hpp"
 #include "script_tasks.hpp"
+#include "script_stand_in.hpp"
 #include "story_observer.hpp"
 #include "hud_replay.hpp"
 #include "tick_pacing.hpp"
@@ -295,6 +300,9 @@ struct RecordedHudSprite {
 };
 const volatile uint32_t* g_real_frame_ptr = nullptr;
 uintptr_t g_elected_thread_ptr = 0u;
+vise::port::ScriptStandIn g_stand_in;
+uint64_t g_stand_in_observer_handle = 0u;
+uintptr_t g_test_not_found = 0u;
 void* g_sprite_handler_ptr = nullptr;
 void* g_draw_order_handler_ptr = nullptr;
 void* g_set_rt_handler_ptr = nullptr;
@@ -783,6 +791,29 @@ void log_text_labels_fault(const char* step, const void*, const vise::core::Faul
 bool has_valid_title_thread() noexcept
 {
     return g_host && g_host->natives.on_script_thread && g_host->natives.on_script_thread();
+}
+
+// Whether the title finds the script whose thread is current (CTheScripts::GetCurrentGtaScriptHandler). While a save
+// loads it may not, and some scripts it never finds. The natives that ask for that script (BLIP_ADD_FOR_COORDS) then read
+// through null, which ends a plugin's script for the rest of the run, or the game. A title without the known function
+// answers true.
+bool title_finds_script() noexcept
+{
+    constexpr uintptr_t kRvaCurrentScriptHandler = 0x00A54D90u;
+    static constexpr uint8_t kPrologue[] = {0x56, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x74, 0x24, 0x2C};
+    static const uintptr_t entry = []() noexcept -> uintptr_t {
+        const uintptr_t base = g_host ? static_cast<uintptr_t>(g_host->title_base) : 0u;
+        if (base == 0u)
+            return 0u;
+        const uintptr_t at = base + kRvaCurrentScriptHandler;
+        return std::memcmp(reinterpret_cast<const void*>(at), kPrologue, sizeof(kPrologue)) == 0 ? at : 0u;
+    }();
+    if (entry == 0u)
+        return true;
+    if (!has_valid_title_thread())
+        return false;
+    using CurrentHandlerFn = uintptr_t(VISE_GAME_CALL*)();
+    return reinterpret_cast<CurrentHandlerFn>(entry)() != 0u;
 }
 
 bool has_valid_title_script() noexcept
@@ -4817,10 +4848,7 @@ void warm_script_task_tokens(uintptr_t script_thread) noexcept
 // driver's mappings, and the game's script heap is in one.
 std::size_t readable_run_from(uint64_t address, std::size_t max) noexcept
 {
-    static const std::size_t page = [] {
-        const long size = ::sysconf(_SC_PAGESIZE);
-        return size > 0 ? static_cast<std::size_t>(size) : std::size_t{4096u};
-    }();
+    constexpr std::size_t page = 4096u;
     if (address < 0x10000u || max == 0u)
         return 0u;
     const uint64_t end = address > UINT64_MAX - max ? UINT64_MAX : address + max;
@@ -6732,6 +6760,8 @@ std::vector<vise::core::DevBridgePluginInfo> dev_bridge_plugins()
 
 extern "C" {
 
+static bool stand_in_tick(uintptr_t, uintptr_t thread, uint32_t frame) noexcept;
+
 bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) noexcept
 {
     if (!host) return false;
@@ -6755,7 +6785,7 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
     if (host->data_dir.data && host->data_dir.len > 0u) {
         g_data_dir.assign(reinterpret_cast<const char*>(host->data_dir.data), host->data_dir.len);
     } else if (!g_scripts_dir.empty()) {
-        const auto pos = g_scripts_dir.find_last_of('/');
+        const auto pos = g_scripts_dir.find_last_of("/\\");
         g_data_dir = (pos != std::string::npos) ? g_scripts_dir.substr(0u, pos) : g_scripts_dir;
     } else {
         g_data_dir.clear();
@@ -6794,6 +6824,12 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
     g_mouse_buttons_down.store(0u, std::memory_order_release);
     g_mouse_buttons_pressed.store(0u, std::memory_order_release);
     g_core = std::make_unique<vise::offline::Core>(vise_log_sink, nullptr, g_core_config.enable_overlay);
+#ifdef _WIN32
+    if (!g_mod_dir.empty())
+        wingvin_plugins_watch(
+            std::filesystem::path(std::u8string(g_mod_dir.begin(), g_mod_dir.end())).parent_path().c_str(),
+            [](const char* text) { vise_log_sink(nullptr, VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)}); });
+#endif
     g_core->set_log_history(g_log_history.get());
     g_core->set_native_registry(g_native_registry.get());
     // VISE Menu's update reminder row calls VISE::_SET_UPDATE_REMINDER, which core_dll.cpp registers.
@@ -7115,6 +7151,11 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
         g_script_observer_handle = host->memory_ext.register_script_observer(
             host->memory_ext.ctx, &script_observer_tick, 0u);
     }
+    if (host->memory_ext.register_script_observer) {
+        g_stand_in = {};
+        g_stand_in_observer_handle =
+            host->memory_ext.register_script_observer(host->memory_ext.ctx, &stand_in_tick, 0u);
+    }
     // Story Flow walks the title's heap by its memory regions (mod ABI 1.6); without them it is
     // left out, as before.
     const bool story_build = host->title_base != 0u && host->title_timestamp == 0x6AF783D4u;
@@ -7373,6 +7414,24 @@ void pengvin_vise_register_plugin(const char* name, uintptr_t init_ptr,
     start_pending_children();
 }
 
+// Another PengVIn mod's folder of Windows plugins (.asi). Its first tick loads them, on the script thread.
+void pengvin_vise_register_native_folder(const char* name, const char* dir) noexcept
+{
+    if (!name || !*name || !dir || !*dir)
+        return;
+    try {
+        std::filesystem::path folder(std::u8string(reinterpret_cast<const char8_t*>(dir)));
+        std::scoped_lock lock(g_native_folders_mutex);
+        for (const auto& known : g_native_folders) {
+            if (known.name == name && known.dir == folder)
+                return;
+        }
+        g_native_folders.push_back({name, std::move(folder)});
+        g_native_folders_pending.store(true, std::memory_order_release);
+    } catch (...) {
+    }
+}
+
 // Called from src/lib.rs after another mod's .dgtex files were staged into mods/textures. vise-textures scanned
 // that folder in pengvin_vise_init, before other mods registered, so without this it would stay in standby.
 // The plugin reads the folder again itself, under its own lock: any thread may call, inside a tick or out of
@@ -7400,7 +7459,8 @@ void pengvin_vise_register_shvi_plugin(const char* name, const char* dir, uintpt
     start_pending_children();
 }
 
-void pengvin_vise_tick(uint32_t frame, double dt, bool player_ready) noexcept
+// VISE's work of one frame, in the script that runs now. Without `scripts`, those of the plugins and mods wait.
+static void run_tick(uint32_t frame, bool scripts) noexcept
 {
     uintptr_t script_thread = 0u;
     if (g_host && g_host->natives.script_thread) {
@@ -7408,7 +7468,6 @@ void pengvin_vise_tick(uint32_t frame, double dt, bool player_ready) noexcept
         if (script_thread != 0u)
             g_elected_thread_ptr = script_thread;
     }
-    (void)player_ready;
     if (auto* menu = vise_menu::active_pengvin_overlay())
         menu->tick();
     const uint32_t real_frame = g_real_frame_ptr ? *g_real_frame_ptr : frame;
@@ -7444,6 +7503,7 @@ void pengvin_vise_tick(uint32_t frame, double dt, bool player_ready) noexcept
     {
         std::scoped_lock dispatch_lock(g_dispatch_mutex);
         start_pending_children();
+        load_native_folders();
         vise::port::vicehook::start_pending();
     }
     check_plugin_input_capture();
@@ -7491,9 +7551,10 @@ void pengvin_vise_tick(uint32_t frame, double dt, bool player_ready) noexcept
         std::scoped_lock dispatch_lock(g_dispatch_mutex);
         // Upstream's scheduler (core_dll.cpp script-thread hook): real elapsed dt, fixed cadence for
         // game_tick = fixed. PengVIn's own frame dt is not used, as Windows does not have one either.
-        (void)dt;
         const auto now = std::chrono::steady_clock::now();
-        const double tick_dt = vise::port::next_script_tick(g_tick_scheduler, now);
+        double tick_dt = vise::port::next_script_tick(g_tick_scheduler, now);
+        if (!scripts)
+            tick_dt = 0.0; // as a tick that is not due: scripts and plugins wait
         serve_native_plugins(now);
         g_active_script_thread = script_thread;
         collect_scene_pins();
@@ -7549,6 +7610,46 @@ void pengvin_vise_tick(uint32_t frame, double dt, bool player_ready) noexcept
     }
     for (auto& k : g_host_key_latched)
         k.store(false, std::memory_order_release);
+}
+
+// The number of the script that a thread of the title runs, 0 for none. The story's scripts share one thread, so the
+// thread does not tell them apart. (WingVIn's script hook reads the same two places on 1.0.2.1.)
+static uint32_t script_id(uintptr_t thread) noexcept
+{
+    const uintptr_t instance = thread ? *reinterpret_cast<const uintptr_t*>(thread + 0x8u) : 0u;
+    return instance ? *reinterpret_cast<const uint32_t*>(instance + 0x348u) : 0u;
+}
+
+void pengvin_vise_tick(uint32_t frame, double, bool) noexcept
+{
+    using Turn = vise::port::ScriptStandIn::Turn;
+    static uint32_t waited = 0u;
+    // (Test) VISE_TEST_STAND_IN=1: the elected script counts as one that the title does not find.
+    static const bool never = std::getenv("VISE_TEST_STAND_IN") != nullptr;
+    if (never && g_host && g_host->natives.script_thread)
+        g_test_not_found = script_id(g_host->natives.script_thread());
+    const Turn turn = g_stand_in.elected(frame, !never && title_finds_script());
+    if (turn == Turn::wait) {
+        if (waited++ == 0u)
+            log_msg(VISE_LOG_INFO, "scripts wait: the game does not know the script they run in");
+    } else if (waited != 0u) {
+        log_msg(VISE_LOG_INFO, "scripts go on after " + std::to_string(waited) + " ticks" +
+                                   (turn == Turn::elsewhere ? ", in another script of the game" : ""));
+        waited = 0u;
+    }
+    if (turn != Turn::elsewhere)
+        run_tick(frame, turn == Turn::run);
+}
+
+// Called for each script of the title, before the elected one's tick.
+static bool stand_in_tick(uintptr_t, uintptr_t thread, uint32_t frame) noexcept
+{
+    if (g_stand_in.active()) {
+        const uintptr_t script = script_id(thread);
+        if (script != g_test_not_found && g_stand_in.any(frame, script, &title_finds_script))
+            run_tick(frame, true);
+    }
+    return g_stand_in.active();
 }
 
 // For VISE Menu's platform layer (vise_menu_platform.cpp).
@@ -7868,6 +7969,10 @@ void pengvin_vise_shutdown() noexcept
 {
     // DevBridge first, before the plugins and Core it reads (core_dll.cpp).
     vise::port::dev_bridge_stop();
+    if (g_stand_in_observer_handle != 0u && g_host && g_host->memory_ext.unregister_script_observer) {
+        (void)g_host->memory_ext.unregister_script_observer(g_host->memory_ext.ctx, g_stand_in_observer_handle);
+        g_stand_in_observer_handle = 0u;
+    }
     // Story Flow's tick first: the host returns from unregister once no call of it runs.
     if (g_story_observer_handle != 0u && g_host && g_host->memory_ext.unregister_script_observer) {
         (void)g_host->memory_ext.unregister_script_observer(g_host->memory_ext.ctx, g_story_observer_handle);

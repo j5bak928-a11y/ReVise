@@ -5,7 +5,7 @@
 #include <atomic>
 #include <cstddef>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -134,7 +134,7 @@ char to_upper_ascii(char ch) noexcept
     return ch;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 struct User32Api {
     using GetAsyncKeyStateFn = SHORT(WINAPI*)(int);
     using GetForegroundWindowFn = HWND(WINAPI*)();
@@ -316,7 +316,7 @@ bool is_virtual_key_down_foreground(int vk) noexcept
     }
     if (const auto host_fn = g_host_key_fn.load(std::memory_order_acquire))
         return host_fn(vk);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     ::InitOnceExecuteOnce(&g_user32_once, init_user32_api, nullptr, nullptr);
     if (!g_user32_api.get_async_key_state || !g_user32_api.get_foreground_window ||
         !g_user32_api.get_window_thread_process_id) {
@@ -325,7 +325,7 @@ bool is_virtual_key_down_foreground(int vk) noexcept
     if (!query_process_foreground_win32())
         return false;
     return (g_user32_api.get_async_key_state(vk) & 0x8000) != 0;
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
     return global_linux_evdev_backend().is_vk_down(vk);
 #else
     return false;
@@ -334,18 +334,18 @@ bool is_virtual_key_down_foreground(int vk) noexcept
 
 void poll_input_backend() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     g_fg_tick_active = true;
     g_fg_cache_valid = false;
     g_fg_cached_value = false;
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
     global_linux_evdev_backend().poll();
 #endif
 }
 
 void end_input_backend_tick() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     g_fg_tick_active = false;
     g_fg_cache_valid = false;
     g_fg_cached_value = false;
@@ -354,11 +354,11 @@ void end_input_backend_tick() noexcept
 
 void shutdown_input_backend() noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     g_fg_tick_active = false;
     g_fg_cache_valid = false;
     g_fg_cached_value = false;
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
     global_linux_evdev_backend().shutdown();
 #endif
 }

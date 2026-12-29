@@ -41,7 +41,7 @@
 #include <utility>
 #include <vector>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -251,7 +251,7 @@ inline std::string path_to_utf8(const std::filesystem::path& path)
 {
     const auto utf8 = path.u8string();
     std::string text(reinterpret_cast<const char*>(utf8.data()), utf8.size());
-#ifdef _WIN32
+#if defined(VISE_OS_WINDOWS) || defined(_WIN32)
     // Manifest/package paths are compared and logged as '/'-separated UTF-8.
     // std::filesystem returns native '\\' separators on Windows.
     for (char& ch : text) {
@@ -599,7 +599,7 @@ inline bool is_bridge_plugin_name(std::string_view filename) noexcept
 
 inline bool same_plugin_filename(std::string_view lhs, std::string_view rhs) noexcept
 {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     return detail::equals_ignore_ascii_case(lhs, rhs);
 #else
     return lhs == rhs;
@@ -720,7 +720,7 @@ inline bool path_is_within(const std::filesystem::path& child,
 {
     auto child_text = detail::path_to_utf8(child);
     auto root_text = detail::path_to_utf8(root);
-#ifdef _WIN32
+#if defined(VISE_OS_WINDOWS) || defined(_WIN32)
     child_text = detail::ascii_lower(child_text);
     root_text = detail::ascii_lower(root_text);
 #endif
@@ -788,7 +788,7 @@ inline bool is_link_or_reparse_point(const std::filesystem::path& path)
     const auto status = std::filesystem::symlink_status(path, ec);
     if (!ec && std::filesystem::is_symlink(status))
         return true;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto attributes = GetFileAttributesW(path.c_str());
     return attributes != INVALID_FILE_ATTRIBUTES &&
            (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
@@ -900,11 +900,11 @@ inline bool package_within_caps(
         // symlink_status names symlinks, and MSVC names mount points as
         // file_type::junction. Other NT reparse tags still need the attribute.
         bool reparse = std::filesystem::is_symlink(status);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
         if (!reparse && status.type() == std::filesystem::file_type::junction)
             reparse = true;
 #endif
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (!reparse) {
             const auto attributes = GetFileAttributesW(it->path().c_str());
             reparse = attributes != INVALID_FILE_ATTRIBUTES &&

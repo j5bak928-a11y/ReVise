@@ -20,7 +20,7 @@
 #include <thread>
 #include <utility>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -45,7 +45,7 @@ namespace vise::core {
 namespace {
 
 constexpr uintptr_t kMinValidPtr = 0x10000u;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 constexpr uintptr_t kMaxUserAddr = 0x00007FFFFFFEFFFFull;
 #endif
 constexpr float kMinFrameDt = 0.0f;
@@ -352,7 +352,7 @@ void push_mod_call_thunk(void* user)
     args.fn(args.mod_ptr, args.strength, args.priority, args.user);
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 bool range_has_protection(uintptr_t addr, std::size_t size, DWORD required_mask) noexcept
 {
     if (addr < kMinValidPtr || addr > kMaxUserAddr || size == 0u ||
@@ -389,7 +389,7 @@ bool verify_prologue_at(uintptr_t addr, std::span<const uint8_t> expected) noexc
     std::array<uint8_t, kTimeCyclePrologueBytes> buf{};
     if (expected.size() > buf.size())
         return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kExecReadMask =
         PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     if (!range_has_protection(addr, expected.size(), kExecReadMask))
@@ -1467,7 +1467,7 @@ bool TimeCycleManager::read_mem(const char* stage,
         }
         return args.ok;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kReadMask = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
                                 PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
                                 PAGE_EXECUTE_WRITECOPY;
@@ -1506,7 +1506,7 @@ bool TimeCycleManager::write_mem(const char* stage,
         }
         return args.ok;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kWriteMask =
         PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     if (!range_has_protection(addr, size, kWriteMask))

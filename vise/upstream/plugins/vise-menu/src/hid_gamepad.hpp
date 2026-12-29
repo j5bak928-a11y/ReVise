@@ -5,7 +5,7 @@
 #include <array>
 #include <span>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include <setupapi.h>
 extern "C" {
 #include <hidsdi.h>
@@ -108,7 +108,7 @@ namespace vise_menu {
     return true;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 class HidGamepadPoller {
 public:
@@ -296,7 +296,7 @@ class NativeGamepadPoller {
 public:
     [[nodiscard]] bool poll(std::int64_t now_ms, GamepadSnapshot& out) {
         const bool sdl_connected = sdl_.poll(now_ms, out);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (sdl_connected && is_playstation_gamepad(out.kind)) {
             hid_.shutdown();
         } else if (hid_.poll(now_ms, out)) {
@@ -312,14 +312,14 @@ public:
 
     void shutdown() noexcept {
         sdl_.shutdown();
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         hid_.shutdown();
 #endif
     }
 
 private:
     Sdl3GamepadPoller sdl_{};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     HidGamepadPoller hid_{};
 #endif
 };

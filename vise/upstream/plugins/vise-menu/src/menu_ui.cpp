@@ -2055,8 +2055,8 @@ void draw_vise_banner(ImDrawList* dl, float x, float y, float w, float h,
         float vise_track = vise_px * 0.08f;
         const float max_title_w = g.w * 0.78f;
         for (int step = 0; step < 6; ++step) {
-            const float vw = tracked_text_width(title_font, vise_px, "VISE", vise_track);
-            const float vh = title_font->CalcTextSizeA(vise_px, FLT_MAX, 0.0f, "VISE").y;
+            const float vw = tracked_text_width(title_font, vise_px, "ReVISE", vise_track);
+            const float vh = title_font->CalcTextSizeA(vise_px, FLT_MAX, 0.0f, "ReVISE").y;
             if (vw <= max_title_w && vh <= g.h * 0.64f) {
                 break;
             }
@@ -2066,8 +2066,8 @@ void draw_vise_banner(ImDrawList* dl, float x, float y, float w, float h,
                 break;
             }
         }
-        const float vise_w = tracked_text_width(title_font, vise_px, "VISE", vise_track);
-        const float vise_h = title_font->CalcTextSizeA(vise_px, FLT_MAX, 0.0f, "VISE").y;
+        const float vise_w = tracked_text_width(title_font, vise_px, "ReVISE", vise_track);
+        const float vise_h = title_font->CalcTextSizeA(vise_px, FLT_MAX, 0.0f, "ReVISE").y;
 
         ImFont* sub_font = bold_font != nullptr ? bold_font : title_font;
         const char* sub_label = "MOD MENU";
@@ -2084,9 +2084,9 @@ void draw_vise_banner(ImDrawList* dl, float x, float y, float w, float h,
 
         // Soft theme-tinted halo + crisp drop shadow + bright crisp white wordmark.
         const ImU32 drop = scale_alpha(IM_COL32(0, 0, 0, 195), punch);
-        draw_tracked_text(dl, title_font, vise_px, title_x + 2.0f, top_y + 2.5f, drop, "VISE", vise_track);
+        draw_tracked_text(dl, title_font, vise_px, title_x + 2.0f, top_y + 2.5f, drop, "ReVISE", vise_track);
         draw_tracked_text(dl, title_font, vise_px, title_x, top_y,
-                          scale_alpha(IM_COL32(255, 255, 255, 255), punch), "VISE", vise_track);
+                          scale_alpha(IM_COL32(255, 255, 255, 255), punch), "ReVISE", vise_track);
 
         // Fine tapered hairline centered beneath VISE with a crisp theme-colored center core.
         const float rule_y = snap_px(top_y + vise_h + rule_gap_top);

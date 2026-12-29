@@ -35,7 +35,7 @@
 #include <cstdint>
 #include <cstring>
 
-#if defined(_WIN32) && defined(_M_X64)
+#if defined(VISE_OS_WINDOWS) && defined(_M_X64)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -45,7 +45,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #define VISE_MENU_FAST_RUN_ENGINE 1
-#elif !defined(_WIN32) && defined(__x86_64__)
+#elif !defined(VISE_OS_WINDOWS) && defined(__x86_64__)
 // PengVIn: the same engine over its ABI 1.6 code calls (near blocks, paused patches, unwind
 // tables). On older hosts near_alloc fails and ensure_installed() reports false.
 #include "vise_menu_platform.hpp"
@@ -62,7 +62,7 @@ namespace vise_menu::fast_run {
 
 #if defined(VISE_MENU_FAST_RUN_ENGINE)
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 using namespace vise_menu::win32;
 #endif
 
@@ -127,7 +127,7 @@ struct PatchRecord {
     bool active = false;
 };
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PengVIn: the host's guarded read stands in for the SEH copy; code.patch_paused stops every
 // other title thread, retries while one is inside the site (8 tries, as the freeze loop on
 // Windows) and writes, which replaces SuspendThread + GetThreadContext + VirtualProtect.
@@ -164,7 +164,7 @@ inline std::int32_t rel32_to(std::uintptr_t from, std::uintptr_t to) noexcept {
     return static_cast<std::int32_t>(static_cast<std::intptr_t>(to - from));
 }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 inline bool patch_site(PatchRecord& rec,
                        std::uintptr_t site,
                        std::size_t len,
@@ -403,7 +403,7 @@ public:
         if (base == 0u) {
             return false;
         }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         IMAGE_DOS_HEADER dos{};
         IMAGE_NT_HEADERS64 nt{};
         if (!detail::rd(base, dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
@@ -559,7 +559,7 @@ public:
         detail::restore_site(rot_patch_);
         detail::restore_site(phys_patch_);
         if (cap_unwind_ != nullptr) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
             RtlDeleteFunctionTable(cap_unwind_);
 #else
             (void)platform::delete_function_table(cap_unwind_);
@@ -584,7 +584,7 @@ private:
         }
         shared_ = nullptr;
         if (cave_ != nullptr) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
             VirtualFree(cave_, 0, MEM_RELEASE);
 #else
             // A site PengVIn could not restore still jumps into the cave: keep it then.
@@ -598,7 +598,7 @@ private:
         }
     }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     bool any_site_active() const noexcept {
         if (phys_patch_.active || rot_patch_.active || contact_patch_.active || anim_patch_.active) {
             return true;
@@ -885,7 +885,7 @@ private:
         rf->BeginAddress = static_cast<DWORD>(f - stub);
         rf->EndAddress = static_cast<DWORD>(f_end - stub);
         rf->UnwindData = static_cast<DWORD>(uw - stub);
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (RtlAddFunctionTable(rf, 1u, reinterpret_cast<DWORD64>(stub))) {
 #else
         if (platform::add_function_table(rf, 1u, reinterpret_cast<DWORD64>(stub))) {

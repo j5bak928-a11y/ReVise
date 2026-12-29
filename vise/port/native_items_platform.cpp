@@ -67,7 +67,7 @@ std::wstring preload_file_path()
     if (dir == nullptr || *dir != '/')
         return {};
     std::string path(dir);
-    if (path.back() != '/')
+    if (path.back() != '/' && path.back() != '\\')
         path += '/';
     path += "vise_item_preload.txt";
     return wide_from_utf8(path);

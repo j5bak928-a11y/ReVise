@@ -10,7 +10,7 @@
 
 #include <vise/game_call.hpp>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -18,7 +18,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
 #include <intrin.h>
 #endif
 #else
@@ -140,7 +140,7 @@ bool is_canonical_user_ptr(uintptr_t addr) noexcept {
     return addr >= 0x10000u && addr <= kMaxUserAddress;
 }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PengVIn: VirtualQuery is the host's region query (ABI 1.6) and the copies below go through
 // its guarded read/write, which fail cleanly where the SEH copies would fault. Hosts before
 // ABI 1.6 have no region query: there the guarded access is the whole check.
@@ -159,7 +159,7 @@ bool is_readable_region(uintptr_t addr, size_t bytes) noexcept {
         (addr + bytes) > (kMaxUserAddress + 1u)) {
         return false;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         return platform::readable(addr, bytes);
     }
@@ -193,7 +193,7 @@ bool is_readable_region_cached(uintptr_t addr, size_t bytes, ReadableRegionCache
     if (addr >= cache.base && (addr + bytes) <= cache.end) {
         return true;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         return platform::readable(addr, bytes);
     }
@@ -218,7 +218,7 @@ bool is_readable_region_cached(uintptr_t addr, size_t bytes, ReadableRegionCache
 }
 
 bool safe_read_bytes_cached(uintptr_t addr, void* dst, size_t len, ReadableRegionCache& cache) noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         return user_range_ok(addr, len) && platform::read(addr, dst, len);
     }
@@ -226,7 +226,7 @@ bool safe_read_bytes_cached(uintptr_t addr, void* dst, size_t len, ReadableRegio
     if (!is_readable_region_cached(addr, len, cache)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
         return true;
@@ -234,7 +234,7 @@ bool safe_read_bytes_cached(uintptr_t addr, void* dst, size_t len, ReadableRegio
         cache = {};
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     if (!platform::read(addr, dst, len)) {
         cache = {};
         return false;
@@ -247,7 +247,7 @@ bool safe_read_bytes_cached(uintptr_t addr, void* dst, size_t len, ReadableRegio
 }
 
 bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         return user_range_ok(addr, len) && platform::read(addr, dst, len);
     }
@@ -255,14 +255,14 @@ bool safe_read_bytes(uintptr_t addr, void* dst, size_t len) noexcept {
     if (!is_readable_region(addr, len)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::read(addr, dst, len);
 #else
     std::memcpy(dst, reinterpret_cast<const void*>(addr), len);
@@ -276,7 +276,7 @@ bool safe_write_bytes(uintptr_t addr, const void* src, size_t len) noexcept {
         (addr + len) > (kMaxUserAddress + 1u)) {
         return false;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         return platform::write(addr, src, len);
     }
@@ -297,14 +297,14 @@ bool safe_write_bytes(uintptr_t addr, const void* src, size_t len) noexcept {
     if ((addr + len) > region_end) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(reinterpret_cast<void*>(addr), src, len);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::write(addr, src, len);
 #else
     std::memcpy(reinterpret_cast<void*>(addr), src, len);
@@ -358,7 +358,7 @@ bool is_writable_region_cached(uintptr_t addr, size_t bytes, WritableRegionCache
 }
 
 bool safe_write_bytes_cached(uintptr_t addr, const void* src, size_t len, WritableRegionCache& cache) noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         return safe_write_bytes(addr, src, len);
     }
@@ -366,7 +366,7 @@ bool safe_write_bytes_cached(uintptr_t addr, const void* src, size_t len, Writab
     if (!is_writable_region_cached(addr, len, cache)) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         std::memcpy(reinterpret_cast<void*>(addr), src, len);
         return true;
@@ -374,7 +374,7 @@ bool safe_write_bytes_cached(uintptr_t addr, const void* src, size_t len, Writab
         cache = {};
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     if (!platform::write(addr, src, len)) {
         cache = {};
         return false;
@@ -396,7 +396,7 @@ bool safe_write_cached(uintptr_t addr, const T& value, WritableRegionCache& cach
     return safe_write_bytes_cached(addr, &value, sizeof(T), cache);
 }
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // PE64 header offsets (PE/COFF spec), read from the headers PengVIn mapped with the image.
 constexpr uint16_t kPeDosMagic         = 0x5A4Du;     // "MZ"
 constexpr uintptr_t kPeDosLfanew       = 0x3Cu;
@@ -486,9 +486,9 @@ static_assert(sizeof(InventoryFindCtx) == 0x70);
 
 bool seh_find_cash_item(uintptr_t base, uint32_t pathset_hash, InventoryItemLayout** out_item) noexcept {
     *out_item = nullptr;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto get_local_inv = reinterpret_cast<void* (VISE_GAME_CALL *)()>(base + kRvaLocalPlayerInventory);
@@ -511,12 +511,12 @@ bool seh_find_cash_item(uintptr_t base, uint32_t pathset_hash, InventoryItemLayo
         ctx.destroy = reinterpret_cast<void*>(base + kRvaInventoryCbDestroy);
         for_each(inv, def, &ctx);
         return (*out_item != nullptr);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_item = nullptr;
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_item = nullptr;
         return false;
@@ -582,21 +582,21 @@ uint32_t seh_submit_vehicle_create(uintptr_t base,
                                    VehicleCreateRequest* req,
                                    int* out_status) noexcept {
     alignas(16) uintptr_t empty_callbacks[12]{};
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<uint32_t>([&]() noexcept -> uint32_t {
 #endif
         const auto submit_fn =
             reinterpret_cast<uint32_t (VISE_GAME_CALL *)(VehicleCreateRequest*, const void*, int*)>(
                 base + kRvaVehicleCreateSubmit);
         return submit_fn(req, empty_callbacks, out_status);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_status = -1;
         return 0xFFFFFFFFu;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_status = -1;
         return 0xFFFFFFFFu;
@@ -616,19 +616,19 @@ bool seh_request_outfit_collection(uintptr_t base, uint32_t coll) noexcept {
     }
     alignas(32) uint8_t zero_done_cb[32]{};
     alignas(32) uint8_t zero_fail_cb[32]{};
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto fn = reinterpret_cast<bool (VISE_GAME_CALL *)(uint32_t, uint8_t, const void*, const void*)>(
             base + kRvaOutfitCollectionRequest);
         return fn(coll, static_cast<uint8_t>(6u), zero_done_cb, zero_fail_cb);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return false; });
 #endif
 }
@@ -716,20 +716,20 @@ bool seh_metaped_remove_categories(uintptr_t base,
                                    const uint32_t* categories,
                                    uint32_t count) noexcept {
     const MetaPedCategorySlice slice{categories, count, 0u};
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto fn = reinterpret_cast<void (VISE_GAME_CALL *)(uintptr_t, const MetaPedCategorySlice*, void*, uint8_t)>(
             base + kRvaMetaPedRemoveCategories);
         fn(cped, &slice, nullptr, static_cast<uint8_t>(0x1Du));
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return false; });
 #endif
 }
@@ -746,9 +746,9 @@ int seh_dress_ped_live(uintptr_t base,
     if (out_last_fill_rc != nullptr) {
         *out_last_fill_rc = 0u;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<int>([&]() noexcept -> int {
 #endif
         const uintptr_t pool = *reinterpret_cast<const uintptr_t*>(base + kRvaPedPoolPtr);
@@ -824,83 +824,83 @@ int seh_dress_ped_live(uintptr_t base,
         }
         if (out_step != nullptr) *out_step = 5;
         return 1;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return -1; });
 #endif
 }
 
 vise::NativeHandle seh_entity_to_guid(uintptr_t base, uintptr_t entity_ptr) noexcept {
     alignas(16) vise::NativeHandle out{};
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<vise::NativeHandle>([&]() noexcept -> vise::NativeHandle {
 #endif
         const auto fn = reinterpret_cast<void (VISE_GAME_CALL *)(void*, vise::NativeHandle*, int)>(
             base + kRvaEntityToGuid);
         fn(reinterpret_cast<void*>(entity_ptr), &out, 2);
         return out;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return {};
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return vise::NativeHandle{}; });
 #endif
 }
 
 uintptr_t seh_resolve_entity(uintptr_t base, uintptr_t rva, vise::NativeHandle guid) noexcept {
     alignas(16) vise::NativeHandle copy = guid;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<uintptr_t>([&]() noexcept -> uintptr_t {
 #endif
         const auto fn = reinterpret_cast<uintptr_t (VISE_GAME_CALL *)(const vise::NativeHandle*)>(base + rva);
         return fn(&copy);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0u;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept -> uintptr_t { return 0u; });
 #endif
 }
 
 uintptr_t seh_call_u32_to_ptr(uintptr_t base, uintptr_t rva, uint32_t id) noexcept {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<uintptr_t>([&]() noexcept -> uintptr_t {
 #endif
         const auto fn = reinterpret_cast<uintptr_t (VISE_GAME_CALL *)(uint32_t)>(base + rva);
         return fn(id);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0u;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept -> uintptr_t { return 0u; });
 #endif
 }
 
 uintptr_t seh_call_void_to_ptr(uintptr_t base, uintptr_t rva) noexcept {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<uintptr_t>([&]() noexcept -> uintptr_t {
 #endif
         const auto fn = reinterpret_cast<uintptr_t (VISE_GAME_CALL *)()>(base + rva);
         return fn();
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0u;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept -> uintptr_t { return 0u; });
 #endif
 }
@@ -939,9 +939,9 @@ bool seh_submit_weapon_acquire(uintptr_t base,
 
     alignas(16) uint64_t empty_callback[13]{};
     uint32_t tx = invalid_tx;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto resolve_ped =
@@ -961,11 +961,11 @@ bool seh_submit_weapon_acquire(uintptr_t base,
                 base + kRvaWeaponTxSubmit);
         submit(reinterpret_cast<void*>(inv + 0x190u), &tx, &req, empty_callback);
         return tx != invalid_tx;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return false; });
 #endif
 }
@@ -975,21 +975,21 @@ bool seh_read_vehicle_mod_part(uintptr_t base,
                                uint32_t category_hash,
                                uint32_t* out_part) noexcept {
     *out_part = 0u;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto fn = reinterpret_cast<void (VISE_GAME_CALL *)(uint32_t*, uint32_t, uint32_t)>(
             base + kRvaVehicleModPartGet);
         fn(out_part, entity_id, category_hash);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_part = 0u;
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_part = 0u;
         return false;
@@ -1032,7 +1032,7 @@ bool plate_read_exec_ready(uintptr_t base) noexcept {
     if (base == 0u) {
         return false;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const uint64_t now = GetTickCount64();
 #else
     const uint64_t now = platform::tick_ms();
@@ -1065,9 +1065,9 @@ bool seh_read_vehicle_plate_text(uintptr_t base,
     std::memset(out_buf, 0, 9u);
     g_plate_regions.use_base(base);
     alignas(16) vise::NativeHandle veh_copy = vehicle;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto resolve_veh =
@@ -1109,13 +1109,13 @@ bool seh_read_vehicle_plate_text(uintptr_t base,
         }
         out_buf[kMaxPlateTextLen] = '\0';
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_plate_regions.clear();
         std::memset(out_buf, 0, 9u);
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         g_plate_regions.clear();
         std::memset(out_buf, 0, 9u);
@@ -1130,9 +1130,9 @@ bool seh_set_vehicle_plate_text(uintptr_t base,
                                 char out_decoded[9]) noexcept {
     std::memset(out_decoded, 0, 9u);
     alignas(16) vise::NativeHandle veh_copy = vehicle;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto resolve_veh =
@@ -1184,12 +1184,12 @@ bool seh_set_vehicle_plate_text(uintptr_t base,
             }
         }
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         std::memset(out_decoded, 0, 9u);
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         std::memset(out_decoded, 0, 9u);
         return false;
@@ -1239,7 +1239,7 @@ uintptr_t read_tls_block(int32_t slot) noexcept {
     if (slot < 0 || slot >= 128) {
         return 0u;
     }
-#if defined(_MSC_VER) && defined(_M_X64)
+#if defined(VISE_OS_WINDOWS) && defined(_M_X64)
     const uintptr_t tls_array = static_cast<uintptr_t>(__readgsqword(0x58));
     if (tls_array < 0x10000u) {
         return 0u;
@@ -1249,7 +1249,7 @@ uintptr_t read_tls_block(int32_t slot) noexcept {
         return 0u;
     }
     return blk;
-#elif !defined(_WIN32) && defined(__x86_64__)
+#elif !defined(VISE_OS_WINDOWS) && defined(__x86_64__)
     // PengVIn gives title threads a Windows TEB at GS base; its TLS array is the same
     // gs:[0x58] the title loads. Off a title thread there is none and this returns 0.
     const uintptr_t tls_array = platform::title_tls_array();
@@ -1327,18 +1327,18 @@ int32_t title_tls_slot(uintptr_t base) noexcept {
 }
 
 uintptr_t seh_call_program_getter(uintptr_t fn_addr, uintptr_t ctx) noexcept {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<uintptr_t>([&]() noexcept -> uintptr_t {
 #endif
         const auto fn = reinterpret_cast<uintptr_t (VISE_GAME_CALL *)(uintptr_t)>(fn_addr);
         return fn(ctx);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0u;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept -> uintptr_t { return 0u; });
 #endif
 }
@@ -1348,20 +1348,20 @@ bool seh_pin_task(uintptr_t base, uint64_t holder[4], uintptr_t task) noexcept {
         return false;
     }
     std::memset(holder, 0, sizeof(uint64_t) * 4u);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto pin_fn = reinterpret_cast<void (VISE_GAME_CALL *)(void*, void*)>(base + kRvaTaskPin);
         pin_fn(holder, reinterpret_cast<void*>(task));
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         std::memset(holder, 0, sizeof(uint64_t) * 4u);
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         std::memset(holder, 0, sizeof(uint64_t) * 4u);
         return false;
@@ -1370,20 +1370,20 @@ bool seh_pin_task(uintptr_t base, uint64_t holder[4], uintptr_t task) noexcept {
 }
 
 bool seh_unpin_task(uintptr_t base, uint64_t holder[4]) noexcept {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         const auto unpin_fn = reinterpret_cast<void (VISE_GAME_CALL *)(void*, void*)>(base + kRvaTaskUnpin);
         unpin_fn(holder, nullptr);
         std::memset(holder, 0, sizeof(uint64_t) * 4u);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, []() noexcept { return false; });
 #endif
 }
@@ -1392,16 +1392,16 @@ bool seh_write_u64(uintptr_t addr, uint64_t value) noexcept {
     if (addr < 0x10000u) {
         return false;
     }
-#if !defined(_WIN32)
+#if !defined(VISE_OS_WINDOWS)
     // PengVIn's write fails cleanly where the SEH write below would fault.
     return platform::write(addr, &value, sizeof(value));
 #else
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
 #endif
         *reinterpret_cast<uint64_t*>(addr) = value;
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -1610,7 +1610,7 @@ bool is_exec_rva(uintptr_t rva) noexcept {
     if (eb != 0u && addr >= eb && addr < ee) {
         return true;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!platform::has_virtual_query()) {
         // PengVIn before ABI 1.6 has no page-protection query: take the executable flag from
         // the image's own section table, and confirm the byte is mapped.
@@ -1815,9 +1815,9 @@ bool bank_tx_supported(uintptr_t base) noexcept {
 // 0 submitted, 1 not ready, 2 refused, 3 faulted, 4 account full.
 int seh_credit_bank_transaction(uintptr_t base, int64_t amount, int64_t* out_fits) noexcept {
     *out_fits = 0;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     return platform::guarded<int>([&]() noexcept -> int {
 #endif
         using GetLocalInvFn = uint64_t(VISE_GAME_CALL*)();
@@ -1899,12 +1899,12 @@ int seh_credit_bank_transaction(uintptr_t base, int64_t amount, int64_t* out_fit
             return 0;
         }
         return (found && slots.count > 0u && *out_fits == 0) ? 4 : 2;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_fits = 0;
         return 3;
     }
-#elif !defined(_WIN32)
+#elif !defined(VISE_OS_WINDOWS)
     }, [&]() noexcept {
         *out_fits = 0;
         return 3;
@@ -2635,16 +2635,16 @@ static bool request_timer_pause(uintptr_t base, bool paused) noexcept {
     }
     uint8_t applied = 0;
     if (paused && (!safe_read(base + kUserPause, applied) || applied != 0)) return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     auto* requests = reinterpret_cast<volatile short*>(base + kRequests);
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
 #endif
         // Publish both bytes together. OFF also cancels an unconsumed ON.
         if (paused) return InterlockedCompareExchange16(requests, 0x0001, 0) == 0;
         InterlockedExchange16(requests, 0x0100);
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -2756,7 +2756,7 @@ bool seh_clear_ped_script_lock(uintptr_t base,
                                uint32_t owner_tid,
                                uint32_t cur_tid,
                                bool drain_all_script_locks) noexcept {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     __try {
 #else
     return platform::guarded<bool>([&]() noexcept -> bool {
@@ -2818,7 +2818,7 @@ bool seh_clear_ped_script_lock(uintptr_t base,
             remove_fn(lock_table, lock_kind, pack_ped_lock_key(tids[i], kPedScriptLockSourceHash));
         }
         return true;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -4020,7 +4020,7 @@ std::vector<LiveModelEntry> enumerate_human_scale_props(size_t max_results) noex
 
         // Single shared high-resolution QPC hard budget (4 ms total across Pass 1 + Pass 2)
         // plus per-call ReadableRegionCache so scanning never spams VirtualQuery / VAD locks.
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         LARGE_INTEGER qpc_freq{};
         LARGE_INTEGER qpc_start{};
         QueryPerformanceFrequency(&qpc_freq);
@@ -6500,7 +6500,7 @@ struct FirstPersonWin32Backend {
     int32_t orig_rel = 0;
     uintptr_t base = 0u;
     uint8_t* stub = nullptr; // Allocated near game image; intentionally never freed to avoid dangling call
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn's near stubs are read-execute, so the captured component lives here and the
     // stub stores through an absolute address instead of into its own page at +0x40.
     alignas(8) uint64_t captured = 0u;
@@ -6510,7 +6510,7 @@ struct FirstPersonWin32Backend {
 FirstPersonWin32Backend g_fp_backend{};
 FirstPersonController g_fp{};
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // The call-site rel32 is live code: PengVIn's patch_live swaps it when it still holds the
 // bytes just read, and keeps the instruction cache coherent (no FlushInstructionCache).
 bool seh_fp_write_rel32(uintptr_t addr, int32_t rel) noexcept {
@@ -6561,7 +6561,7 @@ bool seh_fp_write_rel32(uintptr_t addr, int32_t rel) noexcept {
         return false;
     }
     bool ok = true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         *static_cast<volatile int32_t*>(target) = rel;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -6577,7 +6577,7 @@ bool seh_fp_write_rel32(uintptr_t addr, int32_t rel) noexcept {
 }
 
 bool seh_fp_write_i32(uintptr_t addr, int32_t val) noexcept {
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         *reinterpret_cast<volatile int32_t*>(addr) = val;
         return true;

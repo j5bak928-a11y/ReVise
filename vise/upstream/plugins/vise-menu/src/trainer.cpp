@@ -20,7 +20,7 @@
 #include <vise/update_reminder.hpp>
 #include <vise_story.hpp>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -162,7 +162,7 @@ void apply_outgoing_damage_modifier(const natives::Invoker& inv,
 }
 
 [[nodiscard]] GamepadSnapshot poll_freecam_xinput_pad() noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn reports the first four pads itself: triggers 0..1, sticks -1..1 with +Y up,
     // the same orientation XInput uses, so only the ranges change.
     const auto trigger = [](float v) noexcept -> std::uint8_t {
@@ -512,7 +512,7 @@ void delete_replaced_morph_ped(const natives::Invoker& inv, vise::NativeHandle p
     if (vk <= 0 || vk > 255) {
         return false;
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     const auto& overlay_in = global_overlay_input_state();
     if (overlay_in.publisher_active()) {
         return overlay_in.key_down(vk);
@@ -1643,7 +1643,7 @@ void Trainer::notify(std::string msg) {
 }
 
 bool Trainer::is_game_foreground() const noexcept {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     return vise_menu::platform::game_foreground();
 #else
     const auto& overlay_in = global_overlay_input_state();
@@ -3078,7 +3078,7 @@ void Trainer::apply_camera_tick(vise::NativeHandle ped, double dt) {
         }
 
         // Smooth RMB mouse-drag look fallback when menu is closed and runner isn't pinning the cursor.
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (!menu_open && !had_native_look && key_down(VK_RBUTTON)) {
 #else
         if (!menu_open && !had_native_look && key_down(0x02)) { // VK_RBUTTON
@@ -11197,7 +11197,7 @@ void Trainer::shutdown_restore() {
 // ---------------------------------------------------------------------------
 
 std::filesystem::path Trainer::config_dir() {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // VISE's PengVIn data folder plays the part of %LOCALAPPDATA%\VISE.
     return vise_menu::platform::data_dir();
 #else
@@ -11370,7 +11370,7 @@ bool is_regular_unlinked_file(const std::filesystem::path& file);
 void sync_input_lock_ini(bool& enabled, bool save) {
     const auto path = resolve_vise_ini_path();
     if (path.empty() || !is_regular_unlinked_file(path)) return;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     wchar_t value[64]{};
     if (!GetPrivateProfileStringW(L"vise", L"lock_game_input", L"", value, 64, path.c_str())) return;
     if (save) {
@@ -11611,7 +11611,7 @@ void Trainer::reset_settings_to_defaults() {
 
 namespace {
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 void vise_ini_module_anchor() noexcept {}
 
 [[nodiscard]] std::filesystem::path module_file_path(const void* anchor)
@@ -11667,7 +11667,7 @@ void vise_ini_module_anchor() noexcept {}
 
 [[nodiscard]] std::filesystem::path resolve_vise_ini_path()
 {
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn: the vise.ini Core reads (data folder), not one beside the game or plugins folder.
     return vise_menu::platform::vise_ini_path();
 #else
@@ -11753,7 +11753,7 @@ bool write_vise_ini_reminder(bool enabled)
             return false;
         }
     }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (::MoveFileExW(temp.c_str(), path.c_str(),
                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
         std::filesystem::remove(temp, ec);
@@ -15566,7 +15566,7 @@ void Trainer::ensure_installed_addons_loaded() {
 void Trainer::reload_installed_addons() {
     installed_addons_.clear();
     installed_addons_loaded_ = true;
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // VISE's PengVIn data folder plays the part of %LOCALAPPDATA%, as in config_dir(): the index is
     // <data>/VehicleForge/addons.tsv (or VehicleSDKStudio/addons.tsv), written by whatever installs
     // add-ons there. Registration itself is vise-vfs's stream/addon/ path, not this list.
@@ -15614,7 +15614,7 @@ MenuPage Trainer::build_vehicle_spawner_page() {
     const std::vector<forge_index::AddonPackage> packages = installed_addons_;
     p.rows.push_back(make_section("INSTALLED ADD-ONS (" + std::to_string(packages.size()) + ")"));
     if (!packages.empty()) {
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (GetEnvironmentVariableW(L"VEHICLE_SDK_ROAD_INSPECTION", nullptr, 0)) {
 #else
         if (std::getenv("VEHICLE_SDK_ROAD_INSPECTION") != nullptr) {
@@ -15652,7 +15652,7 @@ MenuPage Trainer::build_vehicle_spawner_page() {
                 },
                 a.id));
         }
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         if (GetEnvironmentVariableW(L"VEHICLE_SDK_ROAD_INSPECTION", nullptr, 0)) {
 #else
         if (std::getenv("VEHICLE_SDK_ROAD_INSPECTION") != nullptr) {
@@ -20351,7 +20351,7 @@ MenuPage Trainer::build_extensions_page() {
     p.subtitle = "EXTENSIONS & CUSTOM MENUS";
     p.searchable = (submenus.size() + root_items.size()) >= 8u;
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     if (const HMODULE core = GetModuleHandleA("vise_core.dll")) {
 #else
     // On PengVIn VISE's core is in libvise.so, the library this menu is part of.
@@ -20401,7 +20401,7 @@ MenuPage Trainer::build_extensions_page() {
 
     if (submenus.empty() && root_items.empty()) {
         p.rows.push_back(make_section("NO EXTENSIONS REGISTERED"));
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
         p.rows.push_back(make_action(
             "No custom plugin or script menus yet",
             "C++ .asi plugins can call GetProcAddress(vise-menu.asi, \"vise_menu_get_ext_v1\") to mount submenus. "
@@ -20620,7 +20620,7 @@ MenuPage Trainer::build_settings_page() {
             maybe_auto_save_profile();
         }));
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn owns the menu hotkey (a PengVIn mod action), so it is rebound there, not here.
     p.rows.push_back(make_action("Toggle Key",
         "Set in PengVIn: Pause menu > PengVIn > Mods > VISE > Hotkeys > Toggle VISE Menu (default Insert).",
@@ -20763,7 +20763,7 @@ MenuPage Trainer::build_settings_page() {
             notify(v ? "Gamepad Nav ON" : "Gamepad Nav OFF");
         }));
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     // PengVIn owns the menu hotkey (keyboard and controller), so it is rebound there, not here.
     p.rows.push_back(make_action("Gamepad Open Combo",
         "Set in PengVIn: Pause menu > PengVIn > Mods > VISE > Hotkeys > Toggle VISE Menu (default RB + D-Pad Left). "
@@ -26926,7 +26926,7 @@ void Trainer::advance_spawned_npc_anim_tick(double dt) {
 
 namespace {
 
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
 // Asks PengVIn to end the game as its pause menu's Exit Game does, so the game runs its own
 // shutdown. PengVIn ends the process after its own deadline, in place of the force-exit
 // thread below. Returns 1 when PengVIn took the request, else 0.
@@ -27101,7 +27101,7 @@ void Trainer::quit_game_now() {
     if (pause_quit_exiting_.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (!vise_menu::platform::exit_available()) {
         // PengVIn before ABI 1.6 has no call to close the game, and ending the process from
         // here would skip the game's own shutdown: let the row be used again and say why.
@@ -27115,7 +27115,7 @@ void Trainer::quit_game_now() {
     notify("Quitting game...");
     (void)save_profile();
     const std::size_t asked = request_clean_process_exit(pause_quit::kForceExitGraceSec);
-#ifndef _WIN32
+#ifndef VISE_OS_WINDOWS
     if (asked == 0u) {
         // PengVIn refused (it cannot end the game now): nothing is closing.
         pause_quit_exiting_.store(false, std::memory_order_release);

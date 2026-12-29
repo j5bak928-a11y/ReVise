@@ -8,7 +8,7 @@
 #include <limits>
 #include <unordered_set>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -27,7 +27,7 @@ namespace vise::core {
 namespace {
 
 constexpr uintptr_t kMinValidPtr = 0x10000u;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 constexpr uintptr_t kMaxValidPtr = 0x00007FFFFFFEFFFFull;
 #else
 constexpr uintptr_t kMaxValidPtr = 0x00FFFFFFFFFFFFFFull;
@@ -57,7 +57,7 @@ void guarded_copy_thunk(void* user)
     return range_ok(addr, alignment) && (addr & (alignment - 1u)) == 0u;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 [[nodiscard]] bool range_has_protection(
     uintptr_t addr, std::size_t size, DWORD required_mask) noexcept
 {
@@ -573,7 +573,7 @@ bool default_weapon_tuning_read(
 {
     if (!dst || !range_ok(addr, size))
         return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kReadableMask =
         PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY |
         PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
@@ -593,7 +593,7 @@ bool default_weapon_tuning_write(
 {
     if (!src || !range_ok(addr, size))
         return false;
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     constexpr DWORD kWritableMask =
         PAGE_READWRITE | PAGE_WRITECOPY |
         PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;

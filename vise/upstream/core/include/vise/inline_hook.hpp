@@ -66,7 +66,7 @@ public:
     GameUiHook& operator=(const GameUiHook&) = delete;
 private:
     uint8_t* site_ = nullptr;
-#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+#if defined(VISE_OS_WINDOWS) && (defined(_M_X64) || defined(__x86_64__))
     std::array<uint8_t, signature_size> original_{};
     std::array<uint8_t, signature_size> patched_{};
     std::size_t offset_ = 0u;

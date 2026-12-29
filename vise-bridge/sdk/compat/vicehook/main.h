@@ -8,7 +8,7 @@
  * and register script fibers and keyboard callbacks from DllMain.
  */
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -44,7 +44,7 @@ typedef short SHORT;
 /* PengVIn port: a build may set VH_API itself. libvise.so and the plugin-side shim
    (vicehook_shim.cpp) both define the exports hidden, so no two modules clash. */
 #ifndef VH_API
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifdef VICEHOOK_BUILDING
 #    define VH_API VH_EXTERN_C __declspec(dllexport)
 #  else

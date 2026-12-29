@@ -17,7 +17,7 @@
 #if !defined(SHVI_PLATFORM_WIN64) && !defined(SHVI_PLATFORM_PS5) && !defined(SHVI_PLATFORM_SIM)
 #  if defined(__PROSPERO__) || defined(__PS5__)
 #    define SHVI_PLATFORM_PS5 1
-#  elif defined(_WIN64)
+#  elif defined(VISE_OS_WINDOWS)
 #    define SHVI_PLATFORM_WIN64 1
 #  else
 #    define SHVI_PLATFORM_SIM 1
@@ -32,7 +32,7 @@
 #  define SHVI_PLATFORM_NAME "sim"
 #endif
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
 #  define SHVI_INLINE static __inline
 #else
 #  define SHVI_INLINE static inline
@@ -174,7 +174,7 @@ typedef struct shvi_api {
     int         (*game_unhook)(void* target);
 } shvi_api;
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  define SHVI_PLUGIN_EXPORT __declspec(dllexport)
 #else
 #  define SHVI_PLUGIN_EXPORT __attribute__((visibility("default")))
@@ -239,7 +239,7 @@ SHVI_INLINE int shvi_api_compatible(const shvi_api* api)
     return api != NULL && api->abi_major == SHVI_ABI_MAJOR && api->size >= sizeof(shvi_api);
 }
 
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
 __declspec(selectany) char shvi_module_anchor = 0;
 #else
 __attribute__((weak, visibility("hidden"))) char shvi_module_anchor = 0;

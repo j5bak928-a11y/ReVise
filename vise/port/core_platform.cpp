@@ -6,6 +6,8 @@
 // to query memory with; there VISE keeps what it did before: /proc/self/maps, and working out the
 // cause of a refusal afterwards.
 
+#include <thread>
+#include <chrono>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -137,6 +139,17 @@ uint32_t chain_install(const pengvin_host_api_t* host, void* target, std::span<c
     desc.expected_len = expected.size();
     desc.detour = reinterpret_cast<uintptr_t>(detour);
     desc.out_original = out_original;
+    const uint32_t code = host->detours.install(host->detours.ctx, &desc, &out_link);
+    if (code != PENGVIN_HOOK_UNSUPPORTED || expected.empty())
+        return code;
+    // The host takes the expected bytes for the instructions to move, so they have to end where one ends.
+    // Windows plugins only name the bytes they know: compare them here, and let the host find the end.
+    std::array<uint8_t, EntryHook::max_expected> now{};
+    if (expected.size() > now.size() || !pengvin_vise_title_code(target, now.data(), expected.size()) ||
+        !std::equal(expected.begin(), expected.end(), now.begin()))
+        return code;
+    desc.expected = nullptr;
+    desc.expected_len = 0u;
     return host->detours.install(host->detours.ctx, &desc, &out_link);
 }
 

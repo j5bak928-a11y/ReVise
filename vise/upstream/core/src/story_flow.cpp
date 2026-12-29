@@ -14,7 +14,7 @@
 #include <initializer_list>
 #include <string>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -23,7 +23,7 @@
 #endif
 #include <windows.h>
 #include <intrin.h>
-#elif defined(__linux__)
+#elif defined(VISE_OS_PENGVIN)
 #include <story_flow_platform.hpp> // PengVIn: VirtualQuery and the TLS block from the host
 #include <story_flow_code.hpp>     // PengVIn: resolve over the title's own code
 #endif
@@ -37,7 +37,7 @@ using namespace std::chrono_literals;
 
 constexpr auto teardown = 30s;
 constexpr auto request_timeout = 5s;
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
 constexpr auto jump_timeout = 5min;
 constexpr auto auto_refresh_interval = 500ms;
 constexpr auto jump_latch_grace = 250ms;
@@ -278,7 +278,7 @@ void scan_heap(uintptr_t start, uintptr_t& budget, const RuntimeTypes& types, He
 {
     if (!start || !types.controller)
         return;
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     MEMORY_BASIC_INFORMATION initial{};
     if (!VirtualQuery(reinterpret_cast<const void*>(start), &initial, sizeof(initial)))
 #else
@@ -287,7 +287,7 @@ void scan_heap(uintptr_t start, uintptr_t& budget, const RuntimeTypes& types, He
 #endif
         return;
     for (auto at = reinterpret_cast<uintptr_t>(initial.AllocationBase); budget != 0;) {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
         MEMORY_BASIC_INFORMATION region{};
         if (!VirtualQuery(reinterpret_cast<const void*>(at), &region, sizeof(region)) ||
 #else
@@ -387,7 +387,7 @@ struct VmCall {
 
 } // namespace
 
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
 struct StoryFlow::Tick {
     StoryFlow& flow;
     uintptr_t thread;
@@ -412,7 +412,7 @@ struct StoryFlow::ToggleCall {
 void StoryFlow::resolve(void* user)
 {
     auto& flow = *static_cast<StoryFlow*>(user);
-#if defined(__linux__)
+#if defined(VISE_OS_PENGVIN)
     // PengVIn port: PengVIn's script hook may have written its jump over the script call's first
     // bytes, so the code is matched and its displacements decoded from the title's own bytes.
     const auto found = story_code_globals(flow.image_, &story_title_code, &readable);
@@ -422,7 +422,7 @@ void StoryFlow::resolve(void* user)
         flow.young_heap_ = found.young_heap;
         flow.old_heap_ = found.old_heap;
     }
-#elif defined(_WIN32)
+#elif defined(VISE_OS_WINDOWS)
     const auto resolve_rip = [&](uintptr_t address, std::size_t operand) {
         return address + operand + sizeof(int32_t) + read<int32_t>(address + operand);
     };
@@ -540,7 +540,7 @@ void StoryFlow::schedule_auto_refresh(Clock::time_point now) noexcept
 
 void StoryFlow::clear_jump_tracking() noexcept
 {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     jump_task_ = 0;
     jump_initial_context_ = 0;
     jump_initial_active_count_ = 0;
@@ -759,7 +759,7 @@ void StoryFlow::tick(uintptr_t thread, uint32_t allocator_slot) noexcept
 
 bool StoryFlow::tick_probe(uintptr_t thread, uint32_t allocator_slot) noexcept
 {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     if (!pending() || !thread)
         return false;
     std::unique_lock lock(mutex_, std::try_to_lock);
@@ -804,7 +804,7 @@ bool StoryFlow::tick_probe(uintptr_t thread, uint32_t allocator_slot) noexcept
 
 void StoryFlow::run_on_story_thread(void* user)
 {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     auto& tick = *static_cast<Tick*>(user);
     auto& flow = tick.flow;
     if (!readable(tick.thread, 0x98u) || read<uint8_t>(tick.thread + 0x10u) != 1u)
@@ -817,7 +817,7 @@ void StoryFlow::run_on_story_thread(void* user)
         return;
     }
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     const auto slots = static_cast<uintptr_t>(__readgsqword(0x58));
     const auto block = [&](uint32_t slot) -> uintptr_t {
         const auto address = slots + slot * sizeof(uintptr_t);
@@ -843,7 +843,7 @@ void StoryFlow::run_on_story_thread(void* user)
     if (flow.scripts_.pending()) {
         // AllocObject uses slot zero unless the runner redirected title TLS.
         // A matching context in some other slot alone cannot establish its heap.
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
         const bool allocator_tls_matches = block(tick.allocator_slot) == tls;
 #else
         // On PengVIn, story_tls_block() returns the title's single TLS block directly.
@@ -1426,7 +1426,7 @@ void StoryFlow::run_on_story_thread(void* user)
 
 bool StoryFlow::set_running_sync(uintptr_t thread, bool run) noexcept
 {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     if (!jump_supported_ || vm_faulted_ || !thread)
         return false;
     std::unique_lock lock(mutex_, std::try_to_lock);
@@ -1466,7 +1466,7 @@ bool StoryFlow::set_running_sync(uintptr_t thread, bool run) noexcept
 
 void StoryFlow::toggle_on_story_thread(void* user)
 {
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     auto& toggle = *static_cast<ToggleCall*>(user);
     auto& flow = toggle.flow;
     if (!readable(toggle.thread, 0x98u) || read<uint8_t>(toggle.thread + 0x10u) != 1u)
@@ -1479,7 +1479,7 @@ void StoryFlow::toggle_on_story_thread(void* user)
     if (read<uint32_t>(shared + 0xF8u) <= is_running)
         return;
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     const auto slots = static_cast<uintptr_t>(__readgsqword(0x58));
     const auto block = [&](uint32_t slot) -> uintptr_t {
         const auto address = slots + slot * sizeof(uintptr_t);

@@ -1027,7 +1027,7 @@ private:
                                                        bool pipe_enabled,
                                                        std::string_view pipe_name = kControlPipeNameUtf8);
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 // RAII wrapper for a Win32 SECURITY_DESCRIPTOR allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
 struct LocalPipeSecurityDescriptor {
     void* sd = nullptr;
@@ -1082,7 +1082,7 @@ public:
     [[nodiscard]] ControlPipeDispatcher& dispatcher() noexcept { return dispatcher_; }
 
 private:
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     void worker_main();
     void serve_client();
     void drain_before_disconnect() noexcept;
@@ -1098,7 +1098,7 @@ private:
     mutable std::mutex error_mutex_;
     std::string last_error_;
     std::string pipe_name_utf8_{kControlPipeNameUtf8};
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
     std::wstring pipe_name_w_{kControlPipeNameW};
     LocalPipeSecurityDescriptor sd_{};
     void* pipe_handle_ = nullptr; // HANDLE (INVALID_HANDLE_VALUE when closed)

@@ -525,7 +525,7 @@ void log_overlay_fault(const char* stage, const char* detail, DWORD seh_code = 0
 // Plain non-unwinding SEH trampoline compatible with MSVC /EHsc /W4 /WX.
 bool invoke_seh_guarded(void (*fn)(void*) noexcept, void* ctx, DWORD& out_seh_code) noexcept {
     out_seh_code = 0u;
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
         fn(ctx);
         return true;

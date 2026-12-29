@@ -18,7 +18,7 @@ namespace vise::port::native_clothing {
 // PAGE_READWRITE). Null on failure.
 void* commit_pages(std::size_t size) noexcept;
 
-// UTF-8 to wchar_t (UTF-32 here) and back; empty when the input is not well formed.
+// UTF-8 to wchar_t (UTF-16 here) and back; empty when the input is not well formed.
 std::wstring wide_from_utf8(std::string_view utf8);
 std::string utf8_from_wide(std::wstring_view wide);
 
@@ -73,10 +73,7 @@ static inline void* VirtualAlloc(void* address, std::size_t size, uint32_t type,
 constexpr uint32_t MOVEFILE_REPLACE_EXISTING = 0x1u;
 constexpr uint32_t MOVEFILE_WRITE_THROUGH = 0x8u;
 
-static inline int _wfopen_s(std::FILE** out, const wchar_t* path, const wchar_t* mode) noexcept
-{
-    return vise::port::native_clothing::open_file(out, path, mode);
-}
+// _wfopen_s is the C runtime's own.
 
 // Only the one use the clothing natives make of it: replace the target, on disk before returning.
 static inline bool MoveFileExW(const wchar_t* from, const wchar_t* to, uint32_t flags) noexcept

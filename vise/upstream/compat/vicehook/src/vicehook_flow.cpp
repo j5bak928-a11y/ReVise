@@ -53,11 +53,11 @@ std::string hex_id(uint32_t value)
 
 vise_status_t invoke(const vise_host_api_v1& host, uint64_t id, vise_native_ctx_v1& call) noexcept
 {
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     __try {
 #endif
         return host.invoke_native ? host.invoke_native(host.ctx, id, &call) : VISE_ERR_UNAVAILABLE;
-#ifdef _MSC_VER
+#ifdef VISE_OS_WINDOWS
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return VISE_ERR_INTERNAL;
     }

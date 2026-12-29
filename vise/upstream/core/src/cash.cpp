@@ -8,7 +8,7 @@
 #include <cstring>
 #include <limits>
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -512,7 +512,7 @@ bool money_totals(const CashGame& game, int64_t& wallet, int64_t& bank) noexcept
     return true;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 bool readable(const void* address, std::size_t size, uintptr_t* region_end) noexcept
 {
     MEMORY_BASIC_INFORMATION info{};

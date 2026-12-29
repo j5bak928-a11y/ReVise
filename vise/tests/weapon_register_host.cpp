@@ -54,7 +54,7 @@ uint32_t read_u32(const void* p, size_t off)
 // The catalogs and the memory the title's allocator hands out.
 struct World {
     static constexpr size_t kArenaSize = 1u << 20;
-    uint8_t* arena = static_cast<uint8_t*>(std::aligned_alloc(16, kArenaSize));
+    uint8_t* arena = static_cast<uint8_t*>(std::malloc(kArenaSize));
     size_t cursor = 0x100;
     alignas(8) WeaponCatalogHeader weapon_header{};
     alignas(8) WeaponCatalogHeader spec_header{};
@@ -149,7 +149,7 @@ uint8_t* g_image = nullptr;
 
 void set_code_page(bool writable)
 {
-    const auto page = static_cast<uintptr_t>(sysconf(_SC_PAGESIZE));
+    const auto page = uintptr_t{4096};
     const auto at = reinterpret_cast<uintptr_t>(g_image) + WeaponRegisterBridge::kGameAllocRva;
     (void)mprotect(reinterpret_cast<void*>(at & ~(page - 1u)), page,
                    writable ? (PROT_READ | PROT_WRITE) : (PROT_READ | PROT_EXEC));
@@ -179,7 +179,7 @@ bool map_image()
     if (g_image)
         return true;
     void* at = mmap(nullptr, kImageSize, PROT_READ | PROT_WRITE,
-                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (at == MAP_FAILED)
         return false;
     g_image = static_cast<uint8_t*>(at);

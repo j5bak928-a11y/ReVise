@@ -7,7 +7,7 @@
 #include "menu_rows.hpp"
 #include "scarlett_runtime.hpp"
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #include <windows.h>
 #else
 #include "vise_menu_platform.hpp"
@@ -43,7 +43,7 @@ constexpr std::array<const char*, kSkillCount> kLockLabels = {{
     "Lock Strength", "Lock Cardio", "Lock Focus",
 }};
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 ArenaQueryCache& live_arena_query_cache() noexcept {
     static ArenaQueryCache cache;
     return cache;

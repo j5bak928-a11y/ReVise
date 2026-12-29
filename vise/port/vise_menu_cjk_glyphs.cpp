@@ -24,32 +24,14 @@ namespace {
 // Microsoft YaHei is. The variable Noto Sans CJK (CFF2 outlines) is left out: stb_truetype reads
 // TrueType and CFF only, and fails cleanly on it.
 constexpr const char* kSystemCjkFonts[] = {
-    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", // Fedora
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",              // Debian, Ubuntu
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",                   // Arch, SteamOS
-    "/usr/share/fonts/truetype/NotoSansCJK-Regular.ttc",                   // openSUSE
-    "/usr/share/fonts/adobe-source-han-sans-cn/SourceHanSansCN-Regular.otf",
-    "/usr/share/fonts/adobe-source-han-sans/SourceHanSansCN-Regular.otf",
-    "/usr/share/fonts/adobe-source-han-sans/SourceHanSans.ttc",
-    "/usr/share/fonts/opentype/source-han-sans/SourceHanSans-Regular.ttc",
+    "C:/Windows/Fonts/msyh.ttc",
+    "C:/Windows/Fonts/simsun.ttc",
 };
 
 // Where distributions install a face with Hangul, for the Korean locale when the face above has none (the
 // subset VISE ships and the China-only Source Han Sans hold no Hangul). Upstream asks GDI for Malgun Gothic.
 constexpr const char* kSystemKoreanFonts[] = {
-    "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", // Fedora
-    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",              // Debian, Ubuntu
-    "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",                   // Arch, SteamOS
-    "/usr/share/fonts/truetype/NotoSansCJK-Regular.ttc",                   // openSUSE
-    "/usr/share/fonts/adobe-source-han-sans-kr/SourceHanSansKR-Regular.otf",
-    "/usr/share/fonts/adobe-source-han-sans/SourceHanSansKR-Regular.otf",
-    "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",     // Debian, Ubuntu
-    "/usr/share/fonts/naver-nanum-gothic-fonts/NanumGothic.ttf", // Fedora
-    "/usr/share/fonts/nanum/NanumGothic.ttf",
-    "/usr/share/fonts/TTF/NanumGothic.ttf",
-    "/usr/share/fonts/truetype/unfonts-core/UnDotum.ttf",
-    "/usr/share/fonts/wenquanyi/wqy-zenhei/wqy-zenhei.ttc",
-    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+    "C:/Windows/Fonts/malgun.ttf",
 };
 
 constexpr bool is_hangul(std::uint32_t cp) noexcept { return cp >= 0xAC00u && cp <= 0xD7A3u; }

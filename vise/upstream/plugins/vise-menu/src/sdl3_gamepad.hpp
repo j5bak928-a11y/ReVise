@@ -2,7 +2,7 @@
 
 #include "freecam_photo.hpp"
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -395,7 +395,7 @@ inline void apply_gamepad_to_freecam_input(const GamepadSnapshot& snap,
     return sdl_ps ? sdl_pad : xinput_pad;
 }
 
-#ifdef _WIN32
+#ifdef VISE_OS_WINDOWS
 
 // Read controller state from the runner's initialized SDL3 instance.
 class Sdl3GamepadPoller {

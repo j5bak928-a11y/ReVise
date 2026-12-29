@@ -78,7 +78,7 @@ private:
     Clock::time_point next_poll_{};
     Clock::time_point cooldown_until_{};
     uintptr_t controller_ = 0;
-#if defined(_WIN32) || defined(__linux__)
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
     uint64_t jump_task_ = 0;
     uintptr_t jump_initial_context_ = 0;
     uint32_t jump_initial_active_count_ = 0;

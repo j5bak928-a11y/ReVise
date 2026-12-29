@@ -518,7 +518,7 @@ bool wave3_cam_write_rel32(uintptr_t addr, int32_t rel) noexcept
     if (!VirtualProtect(target, 4u, PAGE_EXECUTE_READWRITE, &old_prot))
         return false;
     bool ok = true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
         *static_cast<volatile int32_t*>(target) = rel;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -540,7 +540,7 @@ bool wave3_cam_write_i32(uintptr_t addr, int32_t val) noexcept
     return vise::compat::vh_platform::guarded_call([&] {
         *reinterpret_cast<volatile int32_t*>(addr) = val;
     });
-#elif defined(_MSC_VER)
+#elif defined(VISE_OS_WINDOWS)
     __try {
         *reinterpret_cast<volatile int32_t*>(addr) = val;
         return true;

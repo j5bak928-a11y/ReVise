@@ -7,7 +7,7 @@
 #include <new>
 #include <utility>
 
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
 #  ifndef WIN32_LEAN_AND_MEAN
 #    define WIN32_LEAN_AND_MEAN
 #  endif
@@ -112,7 +112,7 @@ bool read_words(const void* source, TextRead& read) noexcept
 
 char* allocate_store(std::size_t capacity) noexcept
 {
-#if defined(_WIN32)
+#if defined(VISE_OS_WINDOWS)
     return static_cast<char*>(
         VirtualAlloc(nullptr, capacity, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
 #else
@@ -312,7 +312,7 @@ TextLabelsNative::TextLabelsNative(uint32_t max_overrides, uint32_t store_kib) n
 
 TextLabelWords::~TextLabelWords() noexcept
 {
-#if !defined(_WIN32)
+#if !defined(VISE_OS_WINDOWS)
     std::free(store_);
     store_ = nullptr;
     used_ = 0u;

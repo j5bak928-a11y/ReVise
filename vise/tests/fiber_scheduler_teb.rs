@@ -1,6 +1,7 @@
 //! Regression test verifying `vise::core::FiberScheduler` swaps Win64 TEB stack bounds
 //! (`gs:[0x08]` StackBase / `gs:[0x10]` StackLimit) to the active fiber stack on Linux x86_64
 //! and restores them on yield, normal finish, and caught C++ exceptions.
+#![cfg(unix)]
 
 use std::ffi::{CStr, c_char};
 
