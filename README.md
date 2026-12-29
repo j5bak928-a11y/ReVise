@@ -13,6 +13,11 @@ ReVISE is not made or supported by VISE's author. Please report its problems her
 
 Everything else is VISE's: see [vise/README.md](vise/README.md).
 
+## Download
+
+Get the ZIP from [Releases](https://github.com/j5bak928-a11y/ReVise/releases); the install steps are there too. It is a
+beta: back up your saves first.
+
 ## Which mods work
 
 Most mods made for VISE should work, but not every one is tested.
