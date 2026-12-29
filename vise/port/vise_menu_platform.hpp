@@ -119,9 +119,9 @@ R guarded(Body&& body, OnFault&& on_fault) noexcept
     return clean ? frame.result : on_fault();
 }
 
-// TEB.ThreadLocalStoragePointer (gs:[0x58]) of the title thread this runs on, the array the
-// title's own TLS loads index. 0 when this thread has no title TEB (PengVIn's win32_tid is 0).
-std::uintptr_t title_tls_array() noexcept;
+// The title's TLS block of the title thread this runs on, as the host answers it: gs:[0x58] is
+// the title's array on Linux only, on Windows it is WingVIn's own. 0 on any other thread.
+std::uintptr_t title_tls_block() noexcept;
 
 // Controller `slot` as PengVIn sees it. Buttons are PENGVIN_PAD_* bits (GameInput order, not
 // XInput); `xinput_buttons` converts them for code written against XINPUT_GAMEPAD_*.

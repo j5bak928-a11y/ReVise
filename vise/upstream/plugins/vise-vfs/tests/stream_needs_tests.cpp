@@ -1,6 +1,8 @@
 #include "stream_needs.hpp"
 #include "../../vise-textures/src/residency.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -422,9 +424,27 @@ void test_has_room() {
     check(!ts::has_room(game, 1u, word), "full set queue: no room");
 }
 
+// The game function every list starts with, as each kind of loader leaves its thread-block load.
+void test_find_entry() {
+    std::vector<std::uint8_t> code{0x56, 0x48, 0x83, 0xEC, 0x20, 0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00,
+                                   0x00, 0x00, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x00, 0x83, 0xB8, 0x20};
+    const auto with = [&](std::size_t at, std::vector<std::uint8_t> bytes) {
+        auto other = code;
+        std::copy(bytes.begin(), bytes.end(), other.begin() + static_cast<std::ptrdiff_t>(at));
+        return vise_textures::is_find_entry(other.data());
+    };
+    check(with(0u, {}), "the game's own bytes");
+    check(with(5u, {0xE8, 1, 2, 3, 4, 0x0F, 0x1F, 0x40, 0x00}), "the load as a call and a nop");
+    check(with(10u, {0x80, 0x14}) && with(10u, {0x78, 0x16}), "the load from the first and last TLS slot");
+    check(!with(10u, {0x78, 0x14}) && !with(10u, {0x80, 0x16}), "outside the TLS slots");
+    check(!with(10u, {0x84, 0x14}) && !with(10u, {0x30, 0x00}), "between two slots, or another field");
+    check(!with(5u, {0xE9}) && !with(0u, {0x57}) && !with(14u, {0x4C}), "other code");
+}
+
 }  // namespace
 
 int main() {
+    test_find_entry();
     test_parse();
     test_target();
     test_scan_and_load();

@@ -18,7 +18,9 @@ struct TextureKeys {
 static_assert(offsetof(TextureKeys, count) == 8);
 
 // The start of TextureSetApi::find. Its thread-block load (`mov rax, gs:[0x58]`) becomes
-// `call thunk; nop4` on runners that map the game as a library, such as VODKA.
+// `call thunk; nop4` on runners that map the game as a library, such as VODKA. WingVIn
+// keeps the instruction and moves its offset to one of the TEB's 64 TLS slots (0x1480 on),
+// as gs:[0x58] is its own program's there.
 inline constexpr std::size_t kFindEntryBytes = 23;
 inline bool is_find_entry(const std::uint8_t* code) {
     constexpr std::uint8_t stock[kFindEntryBytes]{0x56, 0x48, 0x83, 0xEC, 0x20,
@@ -26,7 +28,11 @@ inline bool is_find_entry(const std::uint8_t* code) {
                                                   0x48, 0x89, 0xCE, 0x48, 0x8B, 0x00, 0x83, 0xB8, 0x20};
     constexpr std::uint8_t nop4[]{0x0F, 0x1F, 0x40, 0x00};
     const bool redirected = code[5] == 0xE8 && std::memcmp(code + 10, nop4, 4) == 0;
-    return std::memcmp(code, stock, 5) == 0 && (redirected || std::memcmp(code + 5, stock + 5, 9) == 0) &&
+    std::uint32_t offset = 0;
+    std::memcpy(&offset, code + 10, sizeof(offset));
+    const bool own_load = std::memcmp(code + 5, stock + 5, 5) == 0 &&
+                          (offset == 0x58 || (offset >= 0x1480 && offset < 0x1680 && offset % 8 == 0));
+    return std::memcmp(code, stock, 5) == 0 && (redirected || own_load) &&
            std::memcmp(code + 14, stock + 14, 9) == 0;
 }
 

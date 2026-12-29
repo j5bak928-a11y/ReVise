@@ -289,16 +289,12 @@ bool run_guarded(void (*fn)(std::uintptr_t), std::uintptr_t arg) noexcept
     return h->memory_ext.run_guarded(h->memory_ext.ctx, fn, arg, &signal, &fault_addr) && signal == 0u;
 }
 
-std::uintptr_t title_tls_array() noexcept
+std::uintptr_t title_tls_block() noexcept
 {
-    // PengVIn installs a Windows TEB at GS base on title threads only; win32_tid reads it and
-    // is 0 elsewhere, where gs:[0x58] must not be touched.
     const auto* h = host();
-    if (!h || !h->memory.win32_tid || h->memory.win32_tid() == 0u)
+    if (!h || !h->memory.title_tls_block)
         return 0u;
-    std::uintptr_t array = 0u;
-    asm volatile("mov %%gs:0x58, %0" : "=r"(array));
-    return array;
+    return h->memory.title_tls_block();
 }
 
 bool pad_state(std::uint32_t slot, PadState& out) noexcept

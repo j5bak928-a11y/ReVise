@@ -1250,17 +1250,9 @@ uintptr_t read_tls_block(int32_t slot) noexcept {
     }
     return blk;
 #elif !defined(VISE_OS_WINDOWS) && defined(__x86_64__)
-    // PengVIn gives title threads a Windows TEB at GS base; its TLS array is the same
-    // gs:[0x58] the title loads. Off a title thread there is none and this returns 0.
-    const uintptr_t tls_array = platform::title_tls_array();
-    if (tls_array < 0x10000u) {
-        return 0u;
-    }
-    uintptr_t blk = 0u;
-    if (!safe_read(tls_array + static_cast<uintptr_t>(slot) * sizeof(uintptr_t), blk) || blk < 0x10000u) {
-        return 0u;
-    }
-    return blk;
+    // The host knows the title's one TLS block; off a title thread there is none and this returns 0.
+    const uintptr_t blk = platform::title_tls_block();
+    return blk < 0x10000u ? 0u : blk;
 #else
     return 0u;
 #endif
