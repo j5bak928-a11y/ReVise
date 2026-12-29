@@ -5,7 +5,6 @@
 
 #include <vise/fault_guard.hpp>
 #include <vise/game_input_pad.hpp>
-#include <vise/game_backdrop.hpp>
 #include <vise/inline_hook.hpp>
 #include <vise/map_shapes.hpp>
 #include <vise/overlay_asset_validation.hpp>
@@ -41,6 +40,7 @@
 #endif
 #include <windows.h>
 #include <wincodec.h>
+#include <vise/game_backdrop.hpp>
 #if defined(VISE_OS_WINDOWS) && defined(_M_X64)
 #include <intrin.h>
 #endif
@@ -21563,6 +21563,7 @@ bool read_live_file(GameUiRuntime& runtime, bool font, std::vector<uint8_t>& byt
                 return true;
             }
         }
+#ifdef VISE_OS_WINDOWS // PengVIn: the title keeps the library inside its big archives, never loose on disk
         std::string disk_reason;
         const auto& scripts = runtime.scripts_dir;
         const auto root = std::filesystem::path(std::u8string(
@@ -21582,6 +21583,7 @@ bool read_live_file(GameUiRuntime& runtime, bool font, std::vector<uint8_t>& byt
             }
         }
         why += "; " + disk_reason;
+#endif
         return false;
     }
     std::string by_place;
