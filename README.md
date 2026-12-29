@@ -1,0 +1,65 @@
+# ReVISE
+
+An unofficial fork of [VISE](https://github.com/letilav0/VISE), the VI Script Extender, for running script, plugin and
+texture mods on more loaders and platforms. WingVIn is the first; more are planned.
+
+ReVISE is not made or supported by VISE's author. Please report its problems here, not to VISE.
+
+## What it adds to VISE
+
+- Runs on WingVIn (Windows), with VISE Menu, Luau scripts, file overrides and texture packs.
+- Loads original Windows plugins (`.asi`) unchanged.
+- Works around things that stop mods on WingVIn: large memory requests that fail, and a script pick the game does not know.
+
+Everything else is VISE's: see [vise/README.md](vise/README.md).
+
+## State
+
+Early. Made for game version 1.0.2.1 and tested on WingVIn 0.1.19 with 21 mods, in short automatic runs. Expect bugs in
+longer play. Known problems:
+
+- Two mods that change the same game code can clash; the second one then turns that part off.
+- A game or WingVIn update can break it.
+- The tests of DevBridge, the fault guard and part of the fiber scheduler do not run on Windows yet.
+
+## Build
+
+On Windows, in Git Bash, with [rustup](https://rustup.rs), Python 3 and LLVM-MinGW
+(`winget install MartinStorsjo.LLVM-MinGW.UCRT`):
+
+```bash
+bash build.sh
+```
+
+The finished mod folder is `dist/vise`. Copy it to WingVIn's `mods` folder with the game closed.
+
+Tests:
+
+```bash
+bash wingvin/test.sh --release --locked -p vise --no-fail-fast
+```
+
+Plain `cargo test` does not link on Windows.
+
+## Folders
+
+| Folder | What it is |
+|---|---|
+| `vise` | VISE itself: `upstream` is VISE's own code, `port` connects it to the loader |
+| `vise-bridge` | How other mods reach VISE |
+| `vise-files` | Loader for a mod folder with only original files |
+| `sdk/pengvin-mod` | PengVIn's mod interface, which WingVIn uses too |
+| `wingvin` | What WingVIn and Windows need |
+
+How new VISE versions get in: [UPSTREAM.md](UPSTREAM.md).
+
+## Credits and licenses
+
+- [VISE](https://github.com/letilav0/VISE) by letilav0 and contributors, MIT: [vise/LICENSE-VISE-MIT.txt](vise/LICENSE-VISE-MIT.txt).
+- The PengVIn port of VISE, vise-bridge and the mod SDK by the
+  [PengVIn community](https://git.gtahub.st/pengvin-community/pengvin-community-mods). The port and vise-bridge are
+  GPL-3.0-or-later, the SDK is MIT: [sdk/pengvin-mod/LICENSE](sdk/pengvin-mod/LICENSE).
+- [Dear ImGui](vise/third_party/imgui/LICENSE.txt), [Luau](vise/third_party/luau/LICENSE.txt) and the fonts in
+  `vise/menu/fonts` keep their own licenses, next to their files.
+
+ReVISE as a whole is under GPL-3.0-or-later: [LICENSE](LICENSE).
