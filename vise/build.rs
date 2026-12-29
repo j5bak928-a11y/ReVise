@@ -487,6 +487,7 @@ fn main() {
     println!("cargo::rerun-if-changed=tests/hud_replay_tests.cpp");
     println!("cargo::rerun-if-changed=tests/story_observer_tests.cpp");
     println!("cargo::rerun-if-changed=tests/script_stand_in_tests.cpp");
+    println!("cargo::rerun-if-changed=tests/stream_needs_host.cpp");
     println!("cargo::rerun-if-changed=tests/vehicle_parts_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_pad_nav_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_starter_script_tests.cpp");
@@ -502,6 +503,8 @@ fn main() {
         ])
         .compile_intermediates();
     base_cpp("c++20")
+        .include(root.join("upstream/plugins/vise-vfs/src"))
+        .include(&pengvin_mod_inc)
         .include(&core_inc)
         .include(&port)
         .include(root.join("upstream/compat/vicehook/src"))
@@ -514,6 +517,8 @@ fn main() {
         .file(root.join("tests/story_observer_tests.cpp"))
         // tests/script_stand_in.rs: which script of the title the work runs in.
         .file(root.join("tests/script_stand_in_tests.cpp"))
+        // tests/stream_needs.rs: vise-vfs `.needs` lists.
+        .file(root.join("tests/stream_needs_host.cpp"))
         // tests/vehicle_parts.rs: ViceHook vehicle_parts_snapshot bounds and null size query.
         .file(root.join("tests/vehicle_parts_tests.cpp"))
         .objects(&menu_test_objs)
