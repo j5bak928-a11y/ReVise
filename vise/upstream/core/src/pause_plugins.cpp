@@ -148,7 +148,7 @@ void paint(const vise_draw_api_v1& d, const Layout& layout, const PageView& page
     };
 
     // Bold uppercase condensed header matching "GAME".
-    text(layout.header_x, layout.header_y, "VISE PLUGINS", 42.f * s, VISE_TEXT_WEIGHT_BOLD,
+    text(layout.header_x, layout.header_y, "ReVISE PLUGINS", 42.f * s, VISE_TEXT_WEIGHT_BOLD,
          0.95f, 0.95f, 0.97f, alpha);
     draw_divider(d, list.x, layout.top_div_y, list.w, s, alpha);
 
@@ -206,7 +206,7 @@ void paint(const vise_draw_api_v1& d, const Layout& layout, const PageView& page
         const float fg_g = page.settings_selected ? 20.f / 255.f : 236.f / 255.f;
         const float fg_b = page.settings_selected ? 24.f / 255.f : 242.f / 255.f;
         draw_sliders_icon(d, icon_x, icon_y, icon_sz, fg_r, fg_g, fg_b, alpha);
-        text(icon_x + icon_sz + 14.f * s, sr.y + text_offset_y, "VISE Settings", font_px,
+        text(icon_x + icon_sz + 14.f * s, sr.y + text_offset_y, "ReVISE Settings", font_px,
              page.settings_selected ? VISE_TEXT_WEIGHT_SEMIBOLD : VISE_TEXT_WEIGHT_REGULAR,
              fg_r, fg_g, fg_b, alpha);
     }
@@ -214,7 +214,7 @@ void paint(const vise_draw_api_v1& d, const Layout& layout, const PageView& page
     // Bottom footer matching "Build 930.048.020" in the native GAME sidebar.
     draw_divider(d, list.x, layout.footer_div_y, list.w, s, alpha);
     const float footer_px = std::max(1.f, std::round(22.f * s));
-    text(layout.header_x, layout.footer_y, "VISE " VISE_RELEASE_VERSION_STR, footer_px,
+    text(layout.header_x, layout.footer_y, "ReVISE " VISE_RELEASE_VERSION_STR, footer_px,
          VISE_TEXT_WEIGHT_REGULAR, 210.f / 255.f, 210.f / 255.f, 218.f / 255.f, alpha);
 
     if (page.settings_selected) {
@@ -631,9 +631,9 @@ void paint_settings_page(const vise_draw_api_v1& d, const SettingsPaintView& vie
     };
 
     // 2. Top-left header ("VISE SETTINGS") + version tag.
-    text(L.left_x, L.title_y, "VISE SETTINGS", 30.f * s, VISE_TEXT_WEIGHT_BOLD,
+    text(L.left_x, L.title_y, "ReVISE SETTINGS", 30.f * s, VISE_TEXT_WEIGHT_BOLD,
          0.98f, 0.97f, 0.99f, alpha);
-    text(L.right_margin, L.title_y + 8.f * s, "VISE " VISE_RELEASE_VERSION_STR, 16.f * s,
+    text(L.right_margin, L.title_y + 8.f * s, "ReVISE " VISE_RELEASE_VERSION_STR, 16.f * s,
          VISE_TEXT_WEIGHT_REGULAR, 0.86f, 0.78f, 0.89f, 0.78f * alpha, VISE_TEXT_ALIGN_RIGHT);
 
     // 3. Native compact tab bar directly beneath title with LB/RB (or Q/E) icons.

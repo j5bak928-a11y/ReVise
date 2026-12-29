@@ -734,8 +734,8 @@ impl NativeMod for ViseMod {
 
         if let Some(toggle_id) = host
             .actions()
-            .action("toggle_overlay", "Toggle VISE Menu")
-            .description("Opens or closes VISE Menu.")
+            .action("toggle_overlay", "Toggle ReVISE Menu")
+            .description("Opens or closes the ReVISE menu.")
             .default_key(KeyChord::key(VK_INSERT))
             .default_pad(PadChord::new(PAD_RIGHT_SHOULDER | PAD_DPAD_LEFT))
             .consume(true)
@@ -747,8 +747,8 @@ impl NativeMod for ViseMod {
         // without Insert. An action has one default key, so this is its own, with its own rebind.
         let _ = host
             .actions()
-            .action("toggle_overlay_alt", "Toggle VISE Menu (second key)")
-            .description("Also opens or closes VISE Menu.")
+            .action("toggle_overlay_alt", "Toggle ReVISE Menu (second key)")
+            .description("Also opens or closes the ReVISE menu.")
             .default_key(KeyChord::key(VK_F4))
             .consume(true)
             .on_trigger(on_toggle_menu, user);

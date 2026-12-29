@@ -5812,7 +5812,7 @@ struct PengvinViseSettingsState {
         if (!api || !api->settings_page_create)
             return;
         uint32_t page_id = 0u;
-        if (api->settings_page_create(api->ctx, "VISE Settings", &page_id) != VISE_OK ||
+        if (api->settings_page_create(api->ctx, "ReVISE Settings", &page_id) != VISE_OK ||
             page_id == 0u)
             return;
 
@@ -7850,7 +7850,7 @@ void pengvin_vise_overlay(const pengvin_overlay_t* surface) noexcept
             const bool others_want_text = (g_want_text_mask.load(std::memory_order_acquire) & (1u | 4u)) != 0u;
             const bool imgui_active =
                 g_plugin_imgui.begin_frame(*surface, imgui_mouse, captured, g_host, others_want_text);
-            if (ui.begin_window("VISE plugins##vise_tabs", 60.0f, 60.0f, 440.0f, 520.0f, 0u)) {
+            if (ui.begin_window("ReVISE plugins##vise_tabs", 60.0f, 60.0f, 440.0f, 520.0f, 0u)) {
                 (void)g_core->dispatch_ui(
                     [](void* user, vise_str_view_t name) noexcept {
                         auto& tabs = *static_cast<vise::port::OverlayUi*>(user);

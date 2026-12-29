@@ -20623,7 +20623,7 @@ MenuPage Trainer::build_settings_page() {
 #ifndef VISE_OS_WINDOWS
     // PengVIn owns the menu hotkey (a PengVIn mod action), so it is rebound there, not here.
     p.rows.push_back(make_action("Toggle Key",
-        "Set in PengVIn: Pause menu > PengVIn > Mods > VISE > Hotkeys > Toggle VISE Menu (default Insert or F4).",
+        "Set in PengVIn: Pause menu > PengVIn > Mods > ReVISE > Hotkeys > Toggle ReVISE Menu (default Insert or F4).",
         [] {}, "PengVIn"));
 #else
     p.rows.push_back(make_choice("Toggle Key", "Primary hotkey to open or hide the menu.",
@@ -20766,7 +20766,7 @@ MenuPage Trainer::build_settings_page() {
 #ifndef VISE_OS_WINDOWS
     // PengVIn owns the menu hotkey (keyboard and controller), so it is rebound there, not here.
     p.rows.push_back(make_action("Gamepad Open Combo",
-        "Set in PengVIn: Pause menu > PengVIn > Mods > VISE > Hotkeys > Toggle VISE Menu (default RB + D-Pad Left). "
+        "Set in PengVIn: Pause menu > PengVIn > Mods > ReVISE > Hotkeys > Toggle ReVISE Menu (default RB + D-Pad Left). "
         "Still toggles the menu even if Gamepad Navigation is off.",
         [] {}, "PengVIn"));
 #else

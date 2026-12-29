@@ -15,8 +15,8 @@ Everything else is VISE's: see [vise/README.md](vise/README.md).
 
 ## Download
 
-Get the ZIP from [Releases](https://github.com/j5bak928-a11y/ReVise/releases); the install steps are there too. It is a
-beta: back up your saves first.
+Get the ZIP from [Releases](https://github.com/j5bak928-a11y/ReVise/releases), unpack it and start `Install ReVISE.bat`: it
+finds WingVIn and puts ReVISE in the right place. The steps by hand are there too. It is a beta: back up your saves first.
 
 ## Which mods work
 
