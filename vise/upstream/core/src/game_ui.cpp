@@ -24140,6 +24140,8 @@ vise_status_t game_ui_pause_plugin_row_add_ex(
     return VISE_OK;
 }
 
+bool game_ui_pause_menu_open(GameUiRuntime& runtime) noexcept { return pause_is_open(runtime); }
+
 vise_status_t game_ui_pause_plugin_row_remove(
     GameUiRuntime& runtime, uint32_t id) noexcept
 {

@@ -1477,6 +1477,8 @@ vise_status_t game_ui_pause_plugin_row_add(
 vise_status_t game_ui_pause_plugin_row_add_ex(
     GameUiRuntime& runtime, std::string_view label, uint32_t icon_kind,
     uint32_t icon_index, uint64_t icon_key, uint32_t* out_id) noexcept;
+// Whether the title shows its pause menu now, asked of the title itself.
+bool game_ui_pause_menu_open(GameUiRuntime& runtime) noexcept;
 vise_status_t game_ui_pause_plugin_row_remove(
     GameUiRuntime& runtime, uint32_t id) noexcept;
 vise_status_t game_ui_pause_plugin_set_page_active(

@@ -20623,7 +20623,7 @@ MenuPage Trainer::build_settings_page() {
 #ifndef VISE_OS_WINDOWS
     // PengVIn owns the menu hotkey (a PengVIn mod action), so it is rebound there, not here.
     p.rows.push_back(make_action("Toggle Key",
-        "Set in PengVIn: Pause menu > PengVIn > Mods > VISE > Hotkeys > Toggle VISE Menu (default Insert).",
+        "Set in PengVIn: Pause menu > PengVIn > Mods > VISE > Hotkeys > Toggle VISE Menu (default Insert or F4).",
         [] {}, "PengVIn"));
 #else
     p.rows.push_back(make_choice("Toggle Key", "Primary hotkey to open or hide the menu.",

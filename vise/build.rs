@@ -487,6 +487,7 @@ fn main() {
     println!("cargo::rerun-if-changed=tests/hud_replay_tests.cpp");
     println!("cargo::rerun-if-changed=tests/story_observer_tests.cpp");
     println!("cargo::rerun-if-changed=tests/script_stand_in_tests.cpp");
+    println!("cargo::rerun-if-changed=tests/pause_hold_tests.cpp");
     println!("cargo::rerun-if-changed=tests/stream_needs_host.cpp");
     println!("cargo::rerun-if-changed=tests/vehicle_parts_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_pad_nav_tests.cpp");
@@ -517,6 +518,8 @@ fn main() {
         .file(root.join("tests/story_observer_tests.cpp"))
         // tests/script_stand_in.rs: which script of the title the work runs in.
         .file(root.join("tests/script_stand_in_tests.cpp"))
+        // tests/pause_hold.rs: scripts and plugins wait while the game is paused.
+        .file(root.join("tests/pause_hold_tests.cpp"))
         // tests/stream_needs.rs: vise-vfs `.needs` lists.
         .file(root.join("tests/stream_needs_host.cpp"))
         // tests/vehicle_parts.rs: ViceHook vehicle_parts_snapshot bounds and null size query.

@@ -94,6 +94,7 @@
 #include "phone_social_platform.hpp"
 #include "save_blob_platform.hpp"
 #include "script_tasks.hpp"
+#include "pause_hold.hpp"
 #include "script_stand_in.hpp"
 #include "story_observer.hpp"
 #include "hud_replay.hpp"
@@ -301,6 +302,7 @@ struct RecordedHudSprite {
 const volatile uint32_t* g_real_frame_ptr = nullptr;
 uintptr_t g_elected_thread_ptr = 0u;
 vise::port::ScriptStandIn g_stand_in;
+vise::port::PauseHold g_pause_hold; // script thread
 uint64_t g_stand_in_observer_handle = 0u;
 uintptr_t g_test_not_found = 0u;
 void* g_sprite_handler_ptr = nullptr;
@@ -7153,6 +7155,7 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
     }
     if (host->memory_ext.register_script_observer) {
         g_stand_in = {};
+        g_pause_hold = {};
         g_stand_in_observer_handle =
             host->memory_ext.register_script_observer(host->memory_ext.ctx, &stand_in_tick, 0u);
     }
@@ -7459,6 +7462,18 @@ void pengvin_vise_register_shvi_plugin(const char* name, const char* dir, uintpt
     start_pending_children();
 }
 
+// Whether scripts and plugins wait because the game is paused (pause_hold.hpp). Once per tick, on the script thread.
+static bool game_is_paused() noexcept
+{
+    uint64_t timer[4] = {};
+    if (!g_game_ui || !g_host || !g_host->natives.invoke ||
+        !g_host->natives.invoke(vise::natives::MISC::GET_GAME_TIMER, nullptr, 0, timer, 4)) {
+        g_pause_hold = {};
+        return false;
+    }
+    return g_pause_hold.update(vise::core::game_ui_pause_menu_open(*g_game_ui), static_cast<int32_t>(timer[0]));
+}
+
 // VISE's work of one frame, in the script that runs now. Without `scripts`, those of the plugins and mods wait.
 static void run_tick(uint32_t frame, bool scripts) noexcept
 {
@@ -7552,9 +7567,12 @@ static void run_tick(uint32_t frame, bool scripts) noexcept
         // Upstream's scheduler (core_dll.cpp script-thread hook): real elapsed dt, fixed cadence for
         // game_tick = fixed. PengVIn's own frame dt is not used, as Windows does not have one either.
         const auto now = std::chrono::steady_clock::now();
-        double tick_dt = vise::port::next_script_tick(g_tick_scheduler, now);
+        const bool paused = game_is_paused();
+        double tick_dt = paused ? 0.0 : vise::port::next_script_tick(g_tick_scheduler, now);
         if (!scripts)
             tick_dt = 0.0; // as a tick that is not due: scripts and plugins wait
+        if (paused)
+            g_saved_hud_sprites.clear(); // not to be drawn again over the pause menu
         serve_native_plugins(now);
         g_active_script_thread = script_thread;
         collect_scene_pins();

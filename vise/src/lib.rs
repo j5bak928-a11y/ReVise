@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use pengvin_mod::actions::{ActionId, KeyChord, PadChord};
 use pengvin_mod::config::ConfigId;
 use pengvin_mod::events::EVENT_EXCLUDE_SELF;
-use pengvin_mod::input::{PAD_DPAD_LEFT, PAD_RIGHT_SHOULDER, Pad, VK_INSERT};
+use pengvin_mod::input::{PAD_DPAD_LEFT, PAD_RIGHT_SHOULDER, Pad, VK_F4, VK_INSERT};
 use pengvin_mod::overlay::Overlay;
 use pengvin_mod::{Host, LogLevel, NativeMod, Utf8, declare_mod};
 use script_sync::ScriptSync;
@@ -730,6 +730,15 @@ impl NativeMod for ViseMod {
         {
             unsafe { pengvin_vise_set_menu_toggle_action_id(toggle_id) };
         }
+        // As upstream (menu_settings.hpp, menu_toggle_keys): F4 opens the menu too, for keyboards
+        // without Insert. An action has one default key, so this is its own, with its own rebind.
+        let _ = host
+            .actions()
+            .action("toggle_overlay_alt", "Toggle VISE Menu (second key)")
+            .description("Also opens or closes VISE Menu.")
+            .default_key(KeyChord::key(VK_F4))
+            .consume(true)
+            .on_trigger(on_toggle_menu, user);
 
         // Upstream ships vise-console in plugins/.disabled: off until the player turns it on.
         let cfg = host.config();
