@@ -1,0 +1,93 @@
+name: Bug or broken mod
+description: Something crashes, a mod does not work, or ReVISE does something wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! ReVISE is not made by VISE's author, so please report its problems here and not to VISE.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is wrong?
+      options:
+        - The game crashes or freezes
+        - A mod does not load
+        - A mod loads but does not work right
+        - The ReVISE menu, keys or controller
+        - Textures, models or the screen look wrong
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        1. I opened the pause menu
+        2. I chose ...
+        3. The game ...
+    validations:
+      required: true
+  - type: input
+    id: revise
+    attributes:
+      label: ReVISE version
+      description: In `mods/vise/mod.toml`, the line `version`.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: input
+    id: loader
+    attributes:
+      label: WingVIn version
+      description: At the top of the newest file in WingVIn's `logs` folder.
+      placeholder: "0.1.20"
+    validations:
+      required: true
+  - type: textarea
+    id: mods
+    attributes:
+      label: Which mods are on?
+      description: List them all. If one mod is the problem, name it first, with its version and a link to its page.
+    validations:
+      required: true
+  - type: dropdown
+    id: alone
+    attributes:
+      label: Does it also happen with only ReVISE and that one mod on?
+      options:
+        - "Yes"
+        - "No"
+        - I did not try
+        - It is not about one mod
+    validations:
+      required: true
+  - type: dropdown
+    id: original
+    attributes:
+      label: Does the mod work on the original VISE?
+      options:
+        - "Yes"
+        - "No"
+        - I don't know
+        - It is not about a mod
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log files
+      description: |
+        Close the game first, then drag these files in here. If they are too big, put them in a ZIP.
+        - the newest file in WingVIn's `logs` folder
+        - `mods/.pengvin/logs/vise.log`
+
+        **Logs can contain your Windows user name** (in paths such as `C:\Users\...`). Everyone can read them here, so replace it first if you mind.
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

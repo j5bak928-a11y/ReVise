@@ -1,0 +1,15 @@
+name: Idea
+description: Something you would like ReVISE to do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should ReVISE do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What would you use it for?
+      description: If a mod needs it, add a link to the mod.
