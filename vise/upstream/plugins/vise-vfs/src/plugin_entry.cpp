@@ -271,6 +271,9 @@ struct VfsRuntime {
     vise_vfs::StreamHook stream_hook{};
     // Title thread only (and shutdown): `.needs` lists of the stream files.
     vise_vfs::NeedsResidency needs{};
+    // PengVIn: `.needs` files of the scan before the first tick, for that tick to load. Under rescan_mutex.
+    vise_vfs::StreamScanStats early_needs{};
+    std::atomic<bool> early_needs_waiting{false};
 
     std::atomic<bool> verbose_log{false};
     std::atomic<bool> log_first_hits{true};
@@ -1672,6 +1675,13 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
         register_preset_menu_toggles(*rt);
     }
 
+    if (rt->early_needs_waiting.load(std::memory_order_acquire)) {
+        std::lock_guard rescan_lock(rt->rescan_mutex);
+        rt->early_needs_waiting.store(false, std::memory_order_release);
+        load_stream_needs(*rt, rt->early_needs);
+        rt->early_needs = {};
+    }
+
     // Defer a rescan if the mount thread is using this generation for native
     // registration. The mount thread never waits for filesystem scanning.
     if (rt->stream_rescan_pending) {
@@ -1995,6 +2005,8 @@ void rescan_before_first_tick(VfsRuntime& rt) {
             const auto stream_st = rt.stream_index.scan(
                 rt.stream_dir, rt.config.max_files, rt.pkg_stream_roots);
             format_stream_scan_summary(rt, stream_st, "early stream rescan");
+            rt.early_needs = stream_st;
+            rt.early_needs_waiting.store(true, std::memory_order_release);
             stream_scanned = true;
             rt.stream_sync_needed.store(true, std::memory_order_release);
         } else {
