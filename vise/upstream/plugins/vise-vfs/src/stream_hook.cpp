@@ -874,8 +874,10 @@ bool seh_module_uses_hash64(GetStreamingModuleFn fn_get_module,
     if (fn_get_module == nullptr) {
         return false;
     }
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     __try {
+#else // PengVIn: its own guard, as in seh_check_is_loaded
+    return platform::guarded<bool>([&]() noexcept -> bool {
 #endif
         void* mod = fn_get_module(file_type_id);
         uintptr_t mod_vt = 0u;
@@ -888,11 +890,16 @@ bool seh_module_uses_hash64(GetStreamingModuleFn fn_get_module,
         }
         *out_uses_hash64 = fn_uses_hash64(mod) != 0u;
         return true;
-#if defined(_MSC_VER)
+#if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         *out_uses_hash64 = false;
         return false;
     }
+#else
+    }, [&]() noexcept {
+        *out_uses_hash64 = false;
+        return false;
+    });
 #endif
 }
 
@@ -907,7 +914,7 @@ std::array<std::atomic<uint64_t>, 0xFFFFu> g_raw_keys{};
 std::atomic<GetHash64Fn> g_original_raw_hash64{nullptr};
 void** g_raw_hash64_slot = nullptr;
 
-uint64_t raw_hash64_detour(void* self, uint32_t handle) noexcept {
+uint64_t VISE_GAME_CALL raw_hash64_detour(void* self, uint32_t handle) noexcept {
     if (handle < g_raw_keys.size()) {
         const uint64_t key = g_raw_keys[handle].load(std::memory_order_acquire);
         if (key != 0u) {
@@ -918,6 +925,7 @@ uint64_t raw_hash64_detour(void* self, uint32_t handle) noexcept {
     return original != nullptr ? original(self, handle) : 0u;
 }
 
+#if defined(VISE_OS_WINDOWS)
 bool seh_exchange_slot(void** slot, void* expected, void* replacement) noexcept {
 #if defined(_MSC_VER)
     __try {
@@ -940,6 +948,12 @@ bool swap_vtable_slot(void** slot, void* expected, void* replacement) noexcept {
     (void)VirtualProtect(slot, sizeof(void*), old_protect, &ignored);
     return swapped;
 }
+#else
+// PengVIn: through the host, which keeps the title's page protections itself.
+bool swap_vtable_slot(void** slot, void* expected, void* replacement) noexcept {
+    return platform::swap_slot(slot, expected, replacement);
+}
+#endif
 
 // Called on the title thread during sync only.
 bool set_raw_key(uintptr_t game_base, uint32_t raw_handle, uint64_t key) noexcept {

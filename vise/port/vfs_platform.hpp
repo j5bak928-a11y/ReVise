@@ -75,6 +75,10 @@ bool detour_bytes_differ(uint32_t status) noexcept;
 // install_detour's status says the jump could not be written now; a later try may work.
 bool detour_busy(uint32_t status) noexcept;
 
+// Writes `replacement` in a function table entry of the title when it still holds `expected`, with
+// the other title threads stopped (code.patch_paused). False when it holds something else.
+bool swap_slot(void** slot, void* expected, void* replacement) noexcept;
+
 // Upstream's vise::core::CallHook (core/src/call_hook.cpp): one `E8 rel32` call of the title sent to
 // a detour through a jump stub near the title. The host's code.patch_paused writes the call with every
 // other title thread stopped. The stub and `out_original` stay for the life of the process, for a call

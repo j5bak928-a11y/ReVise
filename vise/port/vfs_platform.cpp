@@ -149,6 +149,20 @@ bool detour_busy(uint32_t status) noexcept
     return status == PENGVIN_HOOK_BUSY;
 }
 
+bool swap_slot(void** slot, void* expected, void* replacement) noexcept
+{
+    const pengvin_host_api_t* h = PENGVIN_VISE_HOST_WITH(code);
+    if (h == nullptr || h->code.patch_paused == nullptr || slot == nullptr)
+        return false;
+    pengvin_code_patch_t patch{};
+    patch.size = sizeof(patch);
+    patch.len = sizeof(void*);
+    patch.addr = reinterpret_cast<uintptr_t>(slot);
+    patch.expected = reinterpret_cast<const uint8_t*>(&expected);
+    patch.bytes = reinterpret_cast<const uint8_t*>(&replacement);
+    return h->code.patch_paused(h->code.ctx, &patch, 1u, 50u) == PENGVIN_CODE_OK;
+}
+
 bool CallHook::install(uintptr_t site, uintptr_t detour, const std::array<uint8_t, 5>& expected_call,
                        std::atomic<void*>& out_original) noexcept
 {
