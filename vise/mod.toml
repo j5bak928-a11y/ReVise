@@ -1,0 +1,11 @@
+name = "VISE"
+version = "1.2.0-pengvin.3"
+author = "letilav0"
+description = "VI Script Extender native host with Luau runtime, HUD/UI bridge, plugin loader, and optional DevBridge/MCP debugging for the title."
+library = "libvise.so"
+enabled = false
+# The network covers two things PengVIn gives only to a mod that asks for it: the opt-in DevBridge/MCP
+# listener, a socket PengVIn opens on the machine's loopback (mod ABI 1.6 host-loopback listener), and
+# the update reminder's one HTTPS GET of VISE's latest GitHub release (mod ABI http.get; vise.ini
+# [vise] update_reminder = false turns it off).
+network = true
