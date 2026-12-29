@@ -29,8 +29,8 @@ works on the original VISE but not here, please report it.
 
 ## State
 
-Early. Made for game version 1.0.2.1 and tested on WingVIn 0.1.19 with 21 mods, in short automatic runs. Expect bugs in
-longer play. Known problems:
+Early. Made for game version 1.0.2.1 and tested on WingVIn 0.1.19 with 21 mods, in short automatic runs.
+WingVIn 0.1.20 had a first quick test by hand with 13 mods. Expect bugs in longer play. Known problems:
 
 - Two mods that change the same game code can clash; the second one then turns that part off.
 - A game or WingVIn update can break it.
