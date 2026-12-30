@@ -78,6 +78,21 @@ try {
     [IO.File]::WriteAllBytes("$in\late\late-d.dll", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0scriptRegister`0")))
     $null = Add "$in\late\late-a.asi", "$in\late\late-w.asi", "$in\late\late-d.dll"
     Check 'late ViceHook .asi (ASCII and UTF-16) and .dll go to user-plugins' ((Test-Path -LiteralPath "$data\user-plugins\late-a.asi") -and (Test-Path -LiteralPath "$data\user-plugins\late-w.asi") -and (Test-Path -LiteralPath "$data\user-plugins\late-d.asi"))
+    # Issue #3: a plugin's own scripts folder is copied completely (flat or beside plugins/), and unknown leftover files are reported, never skipped silently.
+    New-Item -ItemType Directory -Force -Path "$in\plugscripts\scripts\sub" | Out-Null
+    [IO.File]::WriteAllBytes("$in\plugscripts\MusicMod.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    Put "$in\plugscripts\scripts\config.json" 'cfg'; Put "$in\plugscripts\scripts\sub\tool.py" 'py'; Put "$in\plugscripts\scripts\sub\helper.dll" 'dll'
+    $psOut = Add "$in\plugscripts"
+    Check 'plugin own scripts folder copied completely' ((Text "$data\user-plugins\scripts\config.json") -eq 'cfg' -and (Text "$data\user-plugins\scripts\sub\tool.py") -eq 'py' -and (Text "$data\user-plugins\scripts\sub\helper.dll") -eq 'dll' -and $psOut -notmatch 'Not copied')
+    New-Item -ItemType Directory -Force -Path "$in\nestedplug\plugins", "$in\nestedplug\scripts\app" | Out-Null
+    [IO.File]::WriteAllBytes("$in\nestedplug\plugins\NestedMod.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    Put "$in\nestedplug\scripts\app\ui.html" 'html'
+    $npOut = Add "$in\nestedplug"
+    Check 'sibling scripts folder next to plugins/ copied completely' ((Text "$data\user-plugins\scripts\app\ui.html") -eq 'html' -and $npOut -notmatch 'Not copied')
+    New-Item -ItemType Directory -Force -Path "$in\partial\plugins", "$in\partial\mystery" | Out-Null
+    [IO.File]::WriteAllBytes("$in\partial\plugins\GoodMod.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    Put "$in\partial\mystery\orphan.dat" 'x'
+    Check 'unhandled files are reported, never skipped silently' ((Add "$in\partial") -match 'Not copied.*mystery\\orphan\.dat')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

@@ -88,7 +88,33 @@ function Get-LibraryKind([IO.FileInfo]$file) {
     return 'early'
 }
 
-function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Outfitters = $null } }
+function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Skipped = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); Outfitters = $null } }
+
+function Mark-SkippedTree($work, [string]$dir) {
+    foreach ($f in Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue) { [void]$work.Skipped.Add($f.FullName) }
+}
+
+function Test-HasOwnMods([string]$dir) {
+    foreach ($f in Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue) {
+        if ($f.Name -in 'mod.toml', 'vise.mod.json' -or $f.Extension -in '.luau', '.lua', '.asi') { return $true }
+    }
+    return $false
+}
+
+function Note-Unaccounted($work, [string]$rootDir) {
+    $copied = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($f in $work.Files) { [void]$copied.Add($f.From) }
+    $base = $rootDir.TrimEnd('\').Length + 1
+    $left = New-Object System.Collections.Generic.List[string]
+    foreach ($f in Get-ChildItem -LiteralPath $rootDir -File -Recurse -Force -ErrorAction SilentlyContinue) {
+        if ($copied.Contains($f.FullName) -or $work.Skipped.Contains($f.FullName)) { continue }
+        if ($f.Name -match $papers) { continue }
+        $left.Add($f.FullName.Substring($base))
+    }
+    if ($left.Count -eq 0) { return }
+    $shown = if ($left.Count -le 5) { $left -join ', ' } else { (($left | Select-Object -First 5) -join ', ') + " (and $($left.Count - 5) more)" }
+    $work.Notes.Add("Not copied (unknown where they belong): $shown")
+}
 
 function Get-ReVISEVersion([string]$mods) {
     $file = Join-Path $mods 'vise\mod.toml'
@@ -226,15 +252,15 @@ function Find-Same([string]$mods, [string]$data, [string]$target, [string]$stem)
 
 function Add-Library($work, [IO.FileInfo]$file, [string]$kind, [string]$mods, [string]$data) {
     switch ($kind) {
-        'builtin' { $work.Notes.Add("$($file.Name): not needed, ReVISE has it built in."); return $null }
-        'loader' { $work.Notes.Add("$($file.Name): not needed, it starts another loader."); return $null }
-        'broken' { $work.Notes.Add("$($file.Name): not a 64-bit Windows library."); return $null }
-        'wingvin' { $work.Notes.Add("$($file.Name): a mod for WingVIn itself, but its mod.toml is missing."); return $null }
-        'other' { $work.Notes.Add("$($file.Name): made for a loader that ReVISE does not support."); return $null }
+        'builtin' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): not needed, ReVISE has it built in."); return $null }
+        'loader' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): not needed, it starts another loader."); return $null }
+        'broken' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): not a 64-bit Windows library."); return $null }
+        'wingvin' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): a mod for WingVIn itself, but its mod.toml is missing."); return $null }
+        'other' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): made for a loader that ReVISE does not support."); return $null }
     }
     $target = if ($kind -eq 'plugin') { "$data\user-plugins" } else { "$data\early" }
     $same = Find-Same $mods $data $target $file.BaseName
-    if ($same) { $work.Notes.Add("$($file.Name): already there: $same"); return $null }
+    if ($same) { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): already there: $same"); return $null }
     # ReVISE starts only .asi files as plugins.
     $name = if ($kind -eq 'plugin') { "$($file.BaseName).asi" } else { $file.Name }
     $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $name })
@@ -248,9 +274,9 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         $libraries = @(Get-ChildItem -LiteralPath $path -Filter *.dll -File | Where-Object { (Get-LibraryKind $_) -eq 'wingvin' })
         $id = [regex]::Match([IO.File]::ReadAllText($toml), '(?m)^\s*id\s*=\s*"([^"]+)"').Groups[1].Value
         if (-not $id) { $id = Split-Path $path -Leaf }
-        if (-not $libraries) { $work.Notes.Add("${id}: a mod for WingVIn without a Windows library in it.") }
-        elseif ($id -eq 'vise') { $work.Notes.Add('ReVISE itself: use "Install ReVISE.bat" for that.') }
-        elseif (-not (Test-Id $id)) { $work.Notes.Add("${id}: not a name for a mod.") }
+        if (-not $libraries) { Mark-SkippedTree $work $path; $work.Notes.Add("${id}: a mod for WingVIn without a Windows library in it.") }
+        elseif ($id -eq 'vise') { Mark-SkippedTree $work $path; $work.Notes.Add('ReVISE itself: use "Install ReVISE.bat" for that.') }
+        elseif (-not (Test-Id $id)) { Mark-SkippedTree $work $path; $work.Notes.Add("${id}: not a name for a mod.") }
         else { Add-Tree $work $path (Join-Path $mods $id); $work.Enable.Add($id); $work.Mods.Add("$id  (mod for WingVIn)") }
         return
     }
@@ -258,7 +284,7 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     if (Test-Path -LiteralPath $json -PathType Leaf) {
         $id = try { [string]([IO.File]::ReadAllText($json) | ConvertFrom-Json).id } catch { '' }
         if (-not $id) { $id = Split-Path $path -Leaf }
-        if (-not (Test-Id $id)) { $work.Notes.Add("${id}: not a name for a VISE package."); return }
+        if (-not (Test-Id $id)) { Mark-SkippedTree $work $path; $work.Notes.Add("${id}: not a name for a VISE package."); return }
         Add-Tree $work $path "$data\packages\$id"; $work.Mods.Add("$id  (VISE package)")
         return
     }
@@ -284,18 +310,29 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     $scripts = @($files | Where-Object { $_.Extension -in '.luau', '.lua' })
     if ($targets) {
         $rest += $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }
+        $pluginSubfolders = @()
+        $otherKnown = @()
+        foreach ($sub in $folders) {
+            if ($known -notcontains $sub.Name) { $pluginSubfolders += $sub }
+            elseif ($sub.Name -eq 'scripts' -and -not (Test-HasOwnMods $sub.FullName)) { $pluginSubfolders += $sub }
+            else { $otherKnown += $sub }
+        }
         foreach ($target in $targets) {
             foreach ($file in $rest) {
-                if ($target -eq "$data\early" -and $file.Name -match $modInstallers) { continue }
+                if ($target -eq "$data\early" -and $file.Name -match $modInstallers) {
+                    [void]$work.Skipped.Add($file.FullName)
+                    $work.Notes.Add("$($file.Name): mod installer script, not copied.")
+                    continue
+                }
                 $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $file.Name })
             }
-            foreach ($sub in $folders | Where-Object { $known -notcontains $_.Name }) { Add-Tree $work $sub.FullName (Join-Path $target $sub.Name) }
+            foreach ($sub in $pluginSubfolders) { Add-Tree $work $sub.FullName (Join-Path $target $sub.Name) }
         }
-        foreach ($sub in $folders | Where-Object { $known -contains $_.Name }) { Add-Folder $work $sub.FullName $mods $data }
+        foreach ($sub in $otherKnown) { Add-Folder $work $sub.FullName $mods $data }
     }
     if ($scripts) {
         foreach ($file in $scripts) {
-            if ($file.Extension -eq '.lua') { $work.Notes.Add("$($file.Name): a Lua script for another loader; ReVISE runs .luau."); continue }
+            if ($file.Extension -eq '.lua') { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): a Lua script for another loader; ReVISE runs .luau."); continue }
             $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }); $work.Mods.Add("$($file.Name)  (script)")
         }
         if (-not $targets) {
@@ -307,10 +344,26 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     }
     if ($targets -or $scripts) { return }
     if (-not $libraries -and (Split-Path $path -Leaf) -in 'stream', 'textures') {
+        Mark-SkippedTree $work $path
         $work.Notes.Add("$(Split-Path $path -Leaf): game files; see 'Models, textures' in the README for where they go.")
         return
     }
-    foreach ($sub in $folders) { Add-Folder $work $sub.FullName $mods $data }
+    $beforeFiles = $work.Files.Count
+    $scriptsSubs = @()
+    foreach ($sub in $folders) {
+        if ($sub.Name -eq 'scripts' -and -not (Test-HasOwnMods $sub.FullName)) { $scriptsSubs += $sub; continue }
+        Add-Folder $work $sub.FullName $mods $data
+    }
+    if ($scriptsSubs) {
+        $addedPlugin = $false
+        for ($i = $beforeFiles; $i -lt $work.Files.Count; $i++) {
+            if ($work.Files[$i].To.StartsWith("$data\user-plugins\", 'OrdinalIgnoreCase')) { $addedPlugin = $true; break }
+        }
+        foreach ($sub in $scriptsSubs) {
+            if ($addedPlugin) { Add-Tree $work $sub.FullName "$data\user-plugins\$($sub.Name)" }
+            else { Add-Folder $work $sub.FullName $mods $data }
+        }
+    }
 }
 
 # A single file: with the settings file and the folder of the same name next to it.
@@ -380,14 +433,20 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
         if ($item.PSIsContainer) {
             $ows = Find-Outfitters $item.FullName
             if ($ows) { Add-Outfitters $work $ows $false $item.Name $mods }
-            else { Add-Folder $work $item.FullName $mods $data }
+            else {
+                Add-Folder $work $item.FullName $mods $data
+                if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $item.FullName }
+            }
         } elseif ($item.Extension -eq '.zip') {
             # The folder keeps the name of the ZIP: a mod without a name of its own gets it.
             $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
             try { [IO.Compression.ZipFile]::ExtractToDirectory($item.FullName, $to) } catch { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
             $ows = Find-Outfitters $to
             if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
-            else { Add-Folder $work $to $mods $data }
+            else {
+                Add-Folder $work $to $mods $data
+                if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $to }
+            }
         } elseif ($item.Extension -eq '.7z') {
             $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
             $res = Expand-7z $item.FullName $to
@@ -395,7 +454,10 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
             if ($res -ne 'ok') { $work.Notes.Add("$($item.Name): cannot be unpacked here. Turn it into a ZIP and try again."); continue }
             $ows = Find-Outfitters $to
             if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
-            else { Add-Folder $work $to $mods $data }
+            else {
+                Add-Folder $work $to $mods $data
+                if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $to }
+            }
         } else { Add-File $work $item $mods $data }
         if ($before -eq $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { $work.Notes.Add("$($item.Name): no mod for ReVISE found in it.") }
     }
