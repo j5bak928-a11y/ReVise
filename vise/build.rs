@@ -202,7 +202,8 @@ fn main() {
         .include(luau_root.join("Ast/include"))
         .include(luau_root.join("Compiler/include"))
         .include(luau_root.join("VM/include"))
-        .files(&luau_support);
+        .files(&luau_support)
+        .file(root.join("port/tree_watch.cpp"));
     let lp_support_objs = lp_b.compile_intermediates();
 
     // 4. vise-luau plugin.cpp with renamed entry points so child plugins never collide
@@ -219,6 +220,7 @@ fn main() {
         .include(luau_root.join("VM/include"))
         .define("vise_plugin_init", "vise_luau_plugin_init")
         .define("vise_plugin_shutdown", "vise_luau_plugin_shutdown")
+        .include(root.join("port"))
         .file(luau_plugin_src.join("plugin.cpp"));
     let lp_entry_objs = lp_entry_b.compile_intermediates();
 
@@ -488,6 +490,7 @@ fn main() {
     println!("cargo::rerun-if-changed=tests/story_observer_tests.cpp");
     println!("cargo::rerun-if-changed=tests/script_stand_in_tests.cpp");
     println!("cargo::rerun-if-changed=tests/pause_hold_tests.cpp");
+    println!("cargo::rerun-if-changed=tests/tree_watch_tests.cpp");
     println!("cargo::rerun-if-changed=tests/plugin_folder_tests.cpp");
     println!("cargo::rerun-if-changed=tests/stream_needs_host.cpp");
     println!("cargo::rerun-if-changed=tests/vehicle_parts_tests.cpp");
@@ -521,6 +524,9 @@ fn main() {
         .file(root.join("tests/script_stand_in_tests.cpp"))
         // tests/pause_hold.rs: scripts and plugins wait while the game is paused.
         .file(root.join("tests/pause_hold_tests.cpp"))
+        // tests/tree_watch.rs: when the scripts folder is looked through again (port/tree_watch.cpp).
+        .file(root.join("tests/tree_watch_tests.cpp"))
+        .file(root.join("port/tree_watch.cpp"))
         // tests/plugin_folder.rs: which plugins load from the folders of mods and the player.
         .file(root.join("tests/plugin_folder_tests.cpp"))
         // tests/stream_needs.rs: vise-vfs `.needs` lists.

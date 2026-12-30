@@ -31,6 +31,7 @@
 #include "png_export.hpp"
 #include "spatial_audio.hpp"
 #include "storage.hpp"
+#include "tree_watch.hpp"
 
 #include <vise/mod_package.hpp>
 
@@ -9213,8 +9214,14 @@ struct Runtime {
         ++ticks;
         try {
             if (directory) {
-                poll_directory(dt);
-                poll_packages(dt);
+                // Looking up every required module on each poll takes 4 to 10 ms with many mods. It is only
+                // needed after a change, and while something waits for a slot.
+                const bool scripts_due = scripts_tree.due(directory->directory(), dt);
+                const bool packages_due = packages && packages_tree.due(packages->directory(), dt);
+                if (scripts_due || directory->unavailable() || !flat_slot_reported.empty())
+                    poll_directory(dt);
+                if (scripts_due || packages_due || !package_slot_reported.empty())
+                    poll_packages(dt);
             } else if (pending) {
                 auto source = std::move(*pending);
                 pending.reset();
@@ -10448,6 +10455,8 @@ struct Runtime {
     // require() hashes keyed by the name passed to require(). Settled modules are not opened.
     ModuleFingerprintCache module_fingerprints;
     std::optional<vise::luau::PackageWatch> packages;
+    vise::port::TreeWatch scripts_tree;
+    vise::port::TreeWatch packages_tree;
     vise::luau::LuauLimits limits;
     std::string mods_key;
     std::map<std::u8string, WatchedScript> watched;
