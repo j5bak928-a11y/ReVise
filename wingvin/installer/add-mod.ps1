@@ -187,24 +187,40 @@ function Find-LooseOutfitters([string]$data) {
     $found = New-Object System.Collections.Generic.List[string]
     $up = "$data\user-plugins"
     $ea = "$data\early"
-    $hasMain = (Test-Path -LiteralPath "$up\WardrobeStudio.asi" -PathType Leaf) -or
-               (Test-Path -LiteralPath "$up\WardrobeStudio.dll" -PathType Leaf) -or
-               (Test-Path -LiteralPath "$up\WardrobeStudioArchives.dll" -PathType Leaf) -or
-               (Test-Path -LiteralPath "$ea\WardrobeStudio.asi" -PathType Leaf) -or
-               (Test-Path -LiteralPath "$ea\WardrobeStudio.dll" -PathType Leaf) -or
-               (Test-Path -LiteralPath "$ea\WardrobeStudioArchives.dll" -PathType Leaf)
+    $hasMain = $false
+    foreach ($dir in $up, $ea) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($marker in 'WardrobeStudio.asi', 'WardrobeStudio.dll', 'WardrobeStudioArchives.dll', '0-WardrobeStudioRow.asi') {
+            if (Test-Path -LiteralPath (Join-Path $dir $marker) -PathType Leaf) { $hasMain = $true; break }
+        }
+        if (-not $hasMain -and @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'WorldOutfits*' }).Count -gt 0) {
+            $hasMain = $true
+        }
+        if ($hasMain) { break }
+    }
     if (-not $hasMain) { return @() }
     $names = 'WardrobeStudio.asi', 'WardrobeStudio.dll', 'WardrobeStudioArchives.dll', 'WardrobeStudioArchives.log',
+             '0-WardrobeStudioRow.asi', 'rows.json', 'WardrobeStudio.ini', 'WardrobeStudio_room.state',
              'UiKit.dll', 'WardrobeStudio', 'WardrobeStudio_added.txt', 'WardrobeStudio_notshown.txt'
     foreach ($dir in $up, $ea) {
         if (-not (Test-Path -LiteralPath $dir)) { continue }
         foreach ($n in $names) {
             $p = Join-Path $dir $n
-            if (Test-Path -LiteralPath $p) { $found.Add($p) }
+            if ((Test-Path -LiteralPath $p) -and ($found -notcontains $p)) { $found.Add($p) }
+        }
+        foreach ($wo in Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'WorldOutfits*' }) {
+            if ($found -notcontains $wo.FullName) { $found.Add($wo.FullName) }
         }
     }
-    if ((Test-Path -LiteralPath "$ea\WardrobeStudioArchives.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$ea\rpf" -PathType Container)) {
-        $found.Add("$ea\rpf")
+    $earlyDeps = 'libcrypto-3.dll', 'libffi-8.dll', 'libssl-3.dll', 'python3.dll', 'python312.dll', 'sqlite3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+    if (Test-Path -LiteralPath $ea) {
+        foreach ($d in $earlyDeps) {
+            $p = Join-Path $ea $d
+            if ((Test-Path -LiteralPath $p -PathType Leaf) -and ($found -notcontains $p)) { $found.Add($p) }
+        }
+        if ((Test-Path -LiteralPath "$ea\WardrobeStudioArchives.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$ea\rpf" -PathType Container)) {
+            $found.Add("$ea\rpf")
+        }
     }
     return $found.ToArray()
 }
