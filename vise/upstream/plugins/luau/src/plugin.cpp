@@ -3406,6 +3406,7 @@ private:
     vise::luau::EngineAudioScriptState engine_audio_;
     std::vector<std::string>* dev_eval_prints_ = nullptr;
     std::size_t dev_eval_print_bytes_ = 0u;
+    bool dev_eval_api_installed_ = false;
 };
 
 std::size_t EventBus::emit(Script* emitter, std::string_view name,
@@ -3663,16 +3664,20 @@ bool Script::dev_eval(std::string_view code, std::string& out_result_json,
         }
     } scope(*this, &out_prints);
 
-    if (lua_cpcall(vm, install_api, nullptr) != LUA_OK) {
-        if (lua_type(vm, -1) == LUA_TSTRING) {
-            std::size_t len = 0u;
-            const char* s = lua_tolstring(vm, -1, &len);
-            out_error.assign(s ? s : "", std::min(len, kDevEvalMaxErrorBytes));
-        } else {
-            out_error = "failed to initialize Luau eval environment";
+    if (!dev_eval_api_installed_) {
+        if (lua_cpcall(vm, install_api, nullptr) != LUA_OK) {
+            if (lua_type(vm, -1) == LUA_TSTRING) {
+                std::size_t len = 0u;
+                const char* s = lua_tolstring(vm, -1, &len);
+                out_error.assign(s ? s : "", std::min(len, kDevEvalMaxErrorBytes));
+            } else {
+                out_error = "failed to initialize Luau eval environment";
+            }
+            lua_settop(vm, 0);
+            return false;
         }
-        lua_settop(vm, 0);
-        return false;
+        luaL_sandboxthread(vm);
+        dev_eval_api_installed_ = true;
     }
 
     const int base_top = lua_gettop(vm);
@@ -9244,6 +9249,8 @@ struct Runtime {
             if (entry.second.active && entry.second.active->needs_tick())
                 entry.second.active->tick(dt);
         }
+        if (dev_eval_script && dev_eval_script->needs_tick())
+            dev_eval_script->tick(dt);
         process_dev_evals_locked();
         follow_vehicle_shops_locked();
         const auto tick_end = std::chrono::steady_clock::now();
@@ -9561,6 +9568,10 @@ struct Runtime {
     bool force_reload_locked(std::size_t& reloaded_out, std::string& message_out) noexcept
     {
         reloaded_out = 0u;
+        if (dev_eval_script) {
+            dev_eval_script->unload(Script::UnloadReason::reload);
+            dev_eval_script.reset();
+        }
         try {
             if (directory) {
                 poll_directory(1.0, true, &reloaded_out);
@@ -9671,11 +9682,22 @@ struct Runtime {
             std::vector<std::string> prints;
             std::string error;
             try {
-                Script eval_script(host, this, menus, &ui_bridge, &event_bus, nullptr,
-                                   std::nullopt, false, limits.max_storage_bytes,
-                                   directory.has_value(), limits.max_memory_bytes);
-                ok = eval_script.dev_eval(job->code, result_json, prints, error);
+                if (!dev_eval_script ||
+                    dev_eval_script->memory_bytes() >= (limits.max_memory_bytes * 7u) / 8u) {
+                    if (dev_eval_script) {
+                        dev_eval_script->unload(Script::UnloadReason::reload);
+                        dev_eval_script.reset();
+                    }
+                    dev_eval_script = std::make_unique<Script>(
+                        host, this, menus, &ui_bridge, &event_bus, nullptr, std::nullopt, false,
+                        limits.max_storage_bytes, directory.has_value(), limits.max_memory_bytes);
+                }
+                ok = dev_eval_script->dev_eval(job->code, result_json, prints, error);
             } catch (const std::bad_alloc&) {
+                if (dev_eval_script) {
+                    dev_eval_script->unload(Script::UnloadReason::reload);
+                    dev_eval_script.reset();
+                }
                 ok = false;
                 result_json = "null";
                 error = "Luau evaluation out of memory";
@@ -10378,6 +10400,10 @@ struct Runtime {
 
     void unload_all(Script::UnloadReason reason) noexcept
     {
+        if (dev_eval_script) {
+            dev_eval_script->unload(reason);
+            dev_eval_script.reset();
+        }
         if (active)
             active->unload(reason);
         for (auto& entry : watched) {
@@ -10451,6 +10477,7 @@ struct Runtime {
     std::string queued_source;
     std::string queued_last_error;
     std::unique_ptr<Script> active;
+    std::unique_ptr<Script> dev_eval_script;
     std::optional<vise::luau::DirectoryWatch> directory;
     // require() hashes keyed by the name passed to require(). Settled modules are not opened.
     ModuleFingerprintCache module_fingerprints;
