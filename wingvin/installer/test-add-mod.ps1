@@ -65,6 +65,11 @@ try {
     try { if ([System.Windows.Forms.Clipboard]::ContainsText()) { $clipOk = $clipOk -and ([System.Windows.Forms.Clipboard]::GetText() -eq "$win\ViceHook.dll") } } catch {}
     Check 'Outfitters prepares ViceHook.dll path for clipboard' $clipOk
     Check 'Outfitters warns when Native Quit is on' ($owsOut -match 'WARNING Native Quit')
+    # A mod's own setup.ps1 or install.ps1 stays out of early.
+    Put "$in\earlymod\myearly.ini" 'cfg'; Put "$in\earlymod\setup.ps1" 'x'; Put "$in\earlymod\install.ps1" 'y'
+    Copy-Item "$env:SystemRoot\System32\choice.exe" "$in\earlymod\myearly.dll"
+    $null = Add "$in\earlymod"
+    Check 'early mod keeps .ini but skips setup.ps1 and install.ps1' ((Test-Path -LiteralPath "$data\early\myearly.dll") -and (Text "$data\early\myearly.ini") -eq 'cfg' -and -not (Test-Path -LiteralPath "$data\early\setup.ps1") -and -not (Test-Path -LiteralPath "$data\early\install.ps1"))
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

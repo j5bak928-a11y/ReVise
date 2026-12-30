@@ -17,6 +17,7 @@ $loaders = 'version', 'dinput8', 'dxgi', 'winmm', 'xinput1_4', 'xinput1_3', 'd3d
 # Folders that other loaders use, and so do ZIPs of mods for them.
 $known = 'plugins', 'scripts', 'mods', 'packages', 'early', 'user-plugins', 'user-scripts'
 $papers = '^(readme|licen[cs]e|changelog|changes|credits|notice)([._ -].*)?$'
+$modInstallers = '^(setup|install)\.ps1$'
 # What the player may have changed: an update leaves it alone.
 $settings = '.ini', '.cfg', '.json', '.toml', '.state', '.sqlite3'
 
@@ -257,7 +258,10 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     if ($targets) {
         $rest += $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }
         foreach ($target in $targets) {
-            foreach ($file in $rest) { $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $file.Name }) }
+            foreach ($file in $rest) {
+                if ($target -eq "$data\early" -and $file.Name -match $modInstallers) { continue }
+                $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $file.Name })
+            }
             foreach ($sub in $folders | Where-Object { $known -notcontains $_.Name }) { Add-Tree $work $sub.FullName (Join-Path $target $sub.Name) }
         }
         foreach ($sub in $folders | Where-Object { $known -contains $_.Name }) { Add-Folder $work $sub.FullName $mods $data }
