@@ -6,6 +6,12 @@ body:
     attributes:
       value: |
         Thanks for reporting! ReVISE is not made by VISE's author, so please report its problems here and not to VISE.
+
+        **How to attach your logs (easy way):**
+        1. Close the game and WingVIn.
+        2. Double-click **`Make bug report.bat`** in the ReVISE ZIP folder.
+        3. Drag the **`ReVISE-bug-report-*.zip`** file it creates on your Desktop into the **Bug report ZIP** box below.
+           *(It automatically removes your Windows user name and PC name before zipping, and GitHub accepts `.zip` files.)*
   - type: dropdown
     id: kind
     attributes:
@@ -14,6 +20,7 @@ body:
         - The game crashes or freezes
         - A mod does not load
         - A mod loads but does not work right
+        - Add mod to ReVISE / installer problem
         - The ReVISE menu, keys or controller
         - Textures, models or the screen look wrong
         - Something else
@@ -25,32 +32,32 @@ body:
       label: What happened?
       description: What did you do, what did you expect, and what happened instead?
       placeholder: |
-        1. I opened the pause menu
-        2. I chose ...
-        3. The game ...
+        1. I added ... with Add mod to ReVISE.bat
+        2. I started the game and pressed ...
+        3. Instead of ..., the game ...
     validations:
       required: true
   - type: input
     id: revise
     attributes:
       label: ReVISE version
-      description: In `mods/vise/mod.toml`, the line `version`.
-      placeholder: "0.2.0"
+      description: Shown in the F4 menu, in `mods/vise/mod.toml`, or in `summary.txt` inside the bug report ZIP (e.g. `0.2.6`, not `1.2.0`).
+      placeholder: "0.2.6"
     validations:
       required: true
   - type: input
     id: loader
     attributes:
       label: WingVIn version
-      description: At the top of the newest file in WingVIn's `logs` folder.
-      placeholder: "0.1.20"
+      description: Shown in `summary.txt` inside the bug report ZIP, or at the top of WingVIn's newest log file.
+      placeholder: "0.1.21"
     validations:
       required: true
   - type: textarea
     id: mods
     attributes:
-      label: Which mods are on?
-      description: List them all. If one mod is the problem, name it first, with its version and a link to its page.
+      label: Which mod is the problem?
+      description: Name the mod, its version, and a link to its page (if this is about a mod). The bug report ZIP already lists the rest of your mods.
     validations:
       required: true
   - type: dropdown
@@ -78,13 +85,10 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Log files
+      label: Bug report ZIP
       description: |
-        Close the game first, then drag these files in here. If they are too big, put them in a ZIP.
-        - the newest file in WingVIn's `logs` folder
-        - `mods/.pengvin/logs/vise.log`
-
-        **Logs can contain your Windows user name** (in paths such as `C:\Users\...`). Everyone can read them here, so replace it first if you mind.
+        Close WingVIn, double-click **`Make bug report.bat`**, and drag the **`ReVISE-bug-report-*.zip`** file from your Desktop into this box.
+        (Do not upload raw `.log` files: GitHub rejects `.log`, and raw logs can contain your Windows user name.)
     validations:
       required: true
   - type: textarea
