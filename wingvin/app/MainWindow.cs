@@ -1,0 +1,1735 @@
+// ReVISE Desktop App — WPF matte dark Windows 11 UI (C# 5 compatible for built-in .NET Framework 4.8).
+// Visual direction: calm matte charcoal surfaces, flat muted coral-rose accent (#D9536F), zero neon/gradients,
+// paired with the geometric faceted "R" prism logo.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using System.Windows.Shell;
+using System.Windows.Threading;
+using WinForms = System.Windows.Forms;
+using Path = System.IO.Path;
+
+namespace ReVISEApp
+{
+    public static class Program
+    {
+        [STAThread]
+        public static int Main(string[] args)
+        {
+            Application app = new Application();
+            app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            MainWindow win = new MainWindow(args);
+            app.Run(win);
+            return 0;
+        }
+    }
+
+    public sealed class MainWindow : Window
+    {
+        // Matte dark palette (strictly flat — zero neon glows, zero flashy gradients)
+        private static readonly SolidColorBrush BgSidebar = Brush("#111216");
+        private static readonly SolidColorBrush BgCanvas = Brush("#16181E");
+        private static readonly SolidColorBrush BgCard = Brush("#1D1F27");
+        private static readonly SolidColorBrush BgCardSubtle = Brush("#191B22");
+        private static readonly SolidColorBrush BgHover = Brush("#242731");
+        private static readonly SolidColorBrush BgInput = Brush("#181A21");
+        private static readonly SolidColorBrush BgNavActive = Brush("#1E2029");
+        private static readonly SolidColorBrush BorderSubtle = Brush("#272A35");
+        private static readonly SolidColorBrush BorderCard = Brush("#2B2E3A");
+        private static readonly SolidColorBrush BorderDash = Brush("#333746");
+        private static readonly SolidColorBrush TextPrimary = Brush("#F1F3F7");
+        private static readonly SolidColorBrush TextSecondary = Brush("#9BA2B2");
+        private static readonly SolidColorBrush TextMuted = Brush("#6E7586");
+        private static readonly SolidColorBrush AccentCoral = Brush("#D9536F");
+        private static readonly SolidColorBrush AccentCoralHover = Brush("#E3627D");
+        private static readonly SolidColorBrush PillGreenBg = Brush("#182D24");
+        private static readonly SolidColorBrush PillGreenFg = Brush("#4CC38A");
+        private static readonly SolidColorBrush PillAmberBg = Brush("#302819");
+        private static readonly SolidColorBrush PillAmberFg = Brush("#E2B256");
+        private static readonly SolidColorBrush PillRedBg = Brush("#311B21");
+        private static readonly SolidColorBrush PillRedFg = Brush("#E06B7E");
+        private static readonly SolidColorBrush PillNeutralBg = Brush("#252834");
+        private static readonly SolidColorBrush PillNeutralFg = Brush("#B4BBC9");
+        private static readonly SolidColorBrush ToggleOffTrack = Brush("#383C4A");
+
+        private static SolidColorBrush Brush(string hex)
+        {
+            SolidColorBrush b = (SolidColorBrush)(new BrushConverter().ConvertFromString(hex));
+            b.Freeze();
+            return b;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        private readonly string _appDir;
+        private readonly string _bundledViseDir;
+        private readonly string[] _startupArgs;
+
+        private string _wingvinFolder;
+        private WingVInStatus _status = new WingVInStatus();
+        private LastRunSummary _lastRun = new LastRunSummary();
+        private List<ModEntry> _mods = new List<ModEntry>();
+        private CrashAnalysis _crash = new CrashAnalysis();
+        private string _latestGitHubVersion;
+        private string _activeTab = "mods";
+        private string _filterMode = "all"; // all, active, attention
+        private string _searchQuery = "";
+        private string _bannerText = "";
+        private bool _bannerIsError = false;
+        private string _actionLog = "";
+        private string _lastBugZipPath = "";
+        private bool _busy = false;
+
+        // UI references
+        private TextBlock _versionPillText;
+        private TextBlock _navModsCount;
+        private Border _navUpdatePill;
+        private TextBlock _navUpdatePillText;
+        private Ellipse _navLastRunDot;
+        private Dictionary<string, Border> _navItems = new Dictionary<string, Border>();
+        private Dictionary<string, Border> _navBars = new Dictionary<string, Border>();
+        private Ellipse _wingvinDot;
+        private TextBlock _wingvinTitle;
+        private TextBlock _wingvinSub;
+        private Button _launchBtn;
+        private ContentControl _mainContent;
+        private TextBlock _footerText;
+        private DispatcherTimer _pollTimer;
+
+        public MainWindow(string[] startupArgs)
+        {
+            _startupArgs = startupArgs ?? new string[0];
+            _appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
+            _bundledViseDir = AppCore.GetBundledViseDir(_appDir);
+
+            Title = "ReVISE";
+            Width = 1080;
+            Height = 700;
+            MinWidth = 880;
+            MinHeight = 580;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = BgCanvas;
+            Foreground = TextPrimary;
+            FontFamily = new FontFamily("Segoe UI");
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+
+            WindowChrome chrome = new WindowChrome();
+            chrome.CaptionHeight = 36;
+            chrome.CornerRadius = new CornerRadius(10);
+            chrome.GlassFrameThickness = new Thickness(0);
+            chrome.ResizeBorderThickness = new Thickness(6);
+            WindowChrome.SetWindowChrome(this, chrome);
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = false;
+
+            SourceInitialized += OnSourceInitialized;
+            Loaded += OnLoaded;
+
+            BuildShell();
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                int dark = 1;
+                DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int)); // DWMWA_USE_IMMERSIVE_DARK_MODE
+                int round = 2;
+                DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int)); // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+            }
+            catch { }
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            // Auto-detect WingVIn
+            List<string> found = AppCore.FindWingVInFolders(_appDir);
+            string preferred = found.FirstOrDefault(f => AppCore.ReadModTomlVersion(Path.Combine(f, @"mods\vise")) != null)
+                ?? found.FirstOrDefault();
+            _wingvinFolder = preferred;
+            RefreshAll();
+
+            // Background update check (never blocks UI)
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string cur = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.6";
+                    string latest = AppCore.FetchLatestGitHubVersion(cur);
+                    if (!string.IsNullOrEmpty(latest))
+                    {
+                        Dispatcher.BeginInvoke((Action)delegate
+                        {
+                            _latestGitHubVersion = latest;
+                            UpdateChromeStatus();
+                            if (_activeTab == "install") RenderActiveTab();
+                        });
+                    }
+                }
+                catch { }
+            });
+
+            // Lightweight 3-second poll for WingVIn running state
+            _pollTimer = new DispatcherTimer();
+            _pollTimer.Interval = TimeSpan.FromSeconds(3);
+            _pollTimer.Tick += delegate
+            {
+                if (_busy || string.IsNullOrEmpty(_wingvinFolder)) return;
+                bool nowRunning = AppCore.FindRunningWingVInFolders().Any(x => string.Equals(x, _wingvinFolder, StringComparison.OrdinalIgnoreCase));
+                if (nowRunning != _status.Running)
+                {
+                    RefreshAll();
+                }
+            };
+            _pollTimer.Start();
+
+            // Handle files passed on command line (dragged onto ReVISE.exe)
+            string[] dropFiles = _startupArgs.Where(a => !string.IsNullOrEmpty(a) && (File.Exists(a) || Directory.Exists(a))).ToArray();
+            if (dropFiles.Length > 0)
+            {
+                HandleDropItems(dropFiles);
+            }
+        }
+
+        private void BuildShell()
+        {
+            Border rootFrame = new Border();
+            rootFrame.Background = BgCanvas;
+            rootFrame.BorderBrush = BorderSubtle;
+            rootFrame.BorderThickness = new Thickness(1);
+
+            Grid root = new Grid();
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(228) });
+            root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // Left sidebar
+            Border sidebarBorder = new Border();
+            sidebarBorder.Background = BgSidebar;
+            sidebarBorder.BorderBrush = BorderSubtle;
+            sidebarBorder.BorderThickness = new Thickness(0, 0, 1, 0);
+
+            Grid sidebar = new Grid();
+            sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Logo
+            sidebar.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Nav
+            sidebar.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Pinned WingVIn card
+
+            // Brand header (geometric R prism from v2 + ReVISE + version pill)
+            Grid brand = new Grid();
+            brand.Margin = new Thickness(18, 22, 16, 22);
+            brand.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            brand.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            brand.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            UIElement logo = CreatePrismLogo(30);
+            Grid.SetColumn(logo, 0);
+            brand.Children.Add(logo);
+
+            TextBlock brandName = new TextBlock();
+            brandName.Text = "ReVISE";
+            brandName.FontSize = 16;
+            brandName.FontWeight = FontWeights.SemiBold;
+            brandName.Foreground = TextPrimary;
+            brandName.VerticalAlignment = VerticalAlignment.Center;
+            brandName.Margin = new Thickness(10, 0, 6, 0);
+            Grid.SetColumn(brandName, 1);
+            brand.Children.Add(brandName);
+
+            Border verPill = new Border();
+            verPill.Background = PillNeutralBg;
+            verPill.CornerRadius = new CornerRadius(10);
+            verPill.Padding = new Thickness(8, 2, 8, 2);
+            verPill.VerticalAlignment = VerticalAlignment.Center;
+            _versionPillText = new TextBlock();
+            _versionPillText.Text = "v0.2.6";
+            _versionPillText.FontSize = 11;
+            _versionPillText.Foreground = TextSecondary;
+            verPill.Child = _versionPillText;
+            Grid.SetColumn(verPill, 2);
+            brand.Children.Add(verPill);
+
+            Grid.SetRow(brand, 0);
+            sidebar.Children.Add(brand);
+
+            // Navigation items
+            StackPanel nav = new StackPanel();
+            nav.Margin = new Thickness(0, 4, 0, 0);
+
+            _navModsCount = new TextBlock { Text = "0", FontSize = 11, Foreground = TextSecondary };
+            Border countPill = new Border { Background = PillNeutralBg, CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 1, 7, 1), Child = _navModsCount, VerticalAlignment = VerticalAlignment.Center };
+            nav.Children.Add(MakeNavItem("mods", "My Mods", "M3,5 L9,5 L11,7 L19,7 L19,17 L3,17 Z", countPill));
+
+            _navUpdatePillText = new TextBlock { Text = "Checking", FontSize = 10.5, Foreground = TextSecondary };
+            _navUpdatePill = new Border { Background = PillNeutralBg, CornerRadius = new CornerRadius(9), Padding = new Thickness(7, 2, 7, 2), Child = _navUpdatePillText, VerticalAlignment = VerticalAlignment.Center };
+            nav.Children.Add(MakeNavItem("install", "Install & Update", "M11,3 L11,13 M7,9 L11,13 L15,9 M4,16 L18,16", _navUpdatePill));
+
+            _navLastRunDot = new Ellipse { Width = 7, Height = 7, Fill = PillGreenFg, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+            nav.Children.Add(MakeNavItem("lastrun", "Last Run", "M11,3 A8,8 0 1 1 10.99,3 Z M11,6 L11,11 L14.5,12.5", _navLastRunDot));
+
+            nav.Children.Add(MakeNavItem("crash", "Crash Helper", "M11,3 L20,18 L2,18 Z M11,9 L11,13 M11,15.5 L11,16", null));
+            nav.Children.Add(MakeNavItem("bug", "Bug Report", "M7,8 L15,8 L15,15 C15,17 13,18 11,18 C9,18 7,17 7,15 Z M8,8 L8,6 C8,4.5 9.5,4 11,4 C12.5,4 14,4.5 14,6 L14,8 M4,11 L7,11 M15,11 L18,11 M4.5,15 L7,14 M15,14 L17.5,15", null));
+
+            Grid.SetRow(nav, 1);
+            sidebar.Children.Add(nav);
+
+            // Pinned bottom WingVIn card
+            Border bottomCard = new Border();
+            bottomCard.Background = BgCardSubtle;
+            bottomCard.BorderBrush = BorderCard;
+            bottomCard.BorderThickness = new Thickness(1);
+            bottomCard.CornerRadius = new CornerRadius(10);
+            bottomCard.Margin = new Thickness(14, 10, 14, 16);
+            bottomCard.Padding = new Thickness(12, 12, 12, 12);
+
+            StackPanel bcStack = new StackPanel();
+            StackPanel statusRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _wingvinDot = new Ellipse { Width = 7, Height = 7, Fill = PillGreenFg, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+            _wingvinTitle = new TextBlock { Text = "WingVIn • Ready", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary, TextTrimming = TextTrimming.CharacterEllipsis };
+            statusRow.Children.Add(_wingvinDot);
+            statusRow.Children.Add(_wingvinTitle);
+            bcStack.Children.Add(statusRow);
+
+            _wingvinSub = new TextBlock { Text = "Closed", FontSize = 11, Foreground = TextSecondary, Margin = new Thickness(14, 3, 0, 10), TextTrimming = TextTrimming.CharacterEllipsis };
+            bcStack.Children.Add(_wingvinSub);
+
+            _launchBtn = MakePrimaryButton("Launch WingVIn", OnLaunchWingVIn);
+            _launchBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _launchBtn.Height = 34;
+            bcStack.Children.Add(_launchBtn);
+
+            bottomCard.Child = bcStack;
+            Grid.SetRow(bottomCard, 2);
+            sidebar.Children.Add(bottomCard);
+
+            sidebarBorder.Child = sidebar;
+            Grid.SetColumn(sidebarBorder, 0);
+            root.Children.Add(sidebarBorder);
+
+            // Right main pane
+            Grid right = new Grid();
+            right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(36) }); // Caption bar
+            right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Tab content
+            right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
+
+            // Caption controls
+            StackPanel captionBtns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
+            captionBtns.Children.Add(MakeCaptionButton("─", delegate { WindowState = WindowState.Minimized; }, false));
+            captionBtns.Children.Add(MakeCaptionButton("□", delegate { WindowState = (WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized); }, false));
+            captionBtns.Children.Add(MakeCaptionButton("✕", delegate { Close(); }, true));
+            Grid.SetRow(captionBtns, 0);
+            right.Children.Add(captionBtns);
+
+            _mainContent = new ContentControl();
+            _mainContent.Margin = new Thickness(28, 2, 28, 8);
+            Grid.SetRow(_mainContent, 1);
+            right.Children.Add(_mainContent);
+
+            // Bottom status bar
+            Border footer = new Border();
+            footer.BorderBrush = BorderSubtle;
+            footer.BorderThickness = new Thickness(0, 1, 0, 0);
+            footer.Padding = new Thickness(28, 9, 28, 10);
+            _footerText = new TextBlock { Text = "Ready", FontSize = 11.5, Foreground = TextMuted };
+            footer.Child = _footerText;
+            Grid.SetRow(footer, 2);
+            right.Children.Add(footer);
+
+            Grid.SetColumn(right, 1);
+            root.Children.Add(right);
+
+            rootFrame.Child = root;
+            Content = rootFrame;
+            SetActiveTab("mods");
+        }
+
+        // Geometric faceted "R" prism logo (matching v2 concept, clean flat matte facets)
+        private static UIElement CreatePrismLogo(double size)
+        {
+            Border badge = new Border();
+            badge.Width = size;
+            badge.Height = size;
+            badge.CornerRadius = new CornerRadius(7);
+            badge.Background = Brush("#1B1921");
+            badge.BorderBrush = Brush("#3E2E38");
+            badge.BorderThickness = new Thickness(1);
+
+            Canvas c = new Canvas { Width = 24, Height = 24 };
+            Action<string, string> poly = delegate(string pts, string hex)
+            {
+                Polygon p = new Polygon();
+                p.Fill = Brush(hex);
+                p.Points = PointCollection.Parse(pts);
+                c.Children.Add(p);
+            };
+            poly("6.5,4.8 9.8,4.8 9.8,19.2 6.5,19.2", "#CE4663");
+            poly("9.8,4.8 16.0,4.8 18.0,7.8 14.0,9.8 9.8,7.8", "#F08E76");
+            poly("18.0,7.8 17.2,11.6 13.5,13.4 9.8,12.4 14.0,9.8", "#E46278");
+            poly("9.8,7.8 14.0,9.8 9.8,10.8", "#F6A88E");
+            poly("10.8,12.4 14.4,12.6 18.0,19.2 14.4,19.2", "#EC7472");
+            poly("9.8,12.4 10.8,12.4 14.4,19.2 11.6,15.8", "#B83856");
+
+            Viewbox vb = new Viewbox { Child = c, Margin = new Thickness(2) };
+            badge.Child = vb;
+            return badge;
+        }
+
+        private Border MakeNavItem(string key, string label, string iconData, UIElement rightBadge)
+        {
+            Border row = new Border();
+            row.Height = 40;
+            row.Background = Brushes.Transparent;
+            row.Cursor = Cursors.Hand;
+            row.Margin = new Thickness(0, 1, 0, 1);
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Border bar = new Border { Width = 3, Background = Brushes.Transparent, CornerRadius = new CornerRadius(0, 2, 2, 0), Margin = new Thickness(0, 6, 0, 6) };
+            Grid.SetColumn(bar, 0);
+            g.Children.Add(bar);
+
+            System.Windows.Shapes.Path icon = new System.Windows.Shapes.Path();
+            icon.Data = Geometry.Parse(iconData);
+            icon.Stroke = TextSecondary;
+            icon.StrokeThickness = 1.4;
+            icon.StrokeStartLineCap = PenLineCap.Round;
+            icon.StrokeEndLineCap = PenLineCap.Round;
+            icon.StrokeLineJoin = PenLineJoin.Round;
+            icon.Width = 16;
+            icon.Height = 16;
+            icon.Stretch = Stretch.Uniform;
+            icon.HorizontalAlignment = HorizontalAlignment.Center;
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            icon.Margin = new Thickness(12, 0, 0, 0);
+            Grid.SetColumn(icon, 1);
+            g.Children.Add(icon);
+
+            TextBlock tb = new TextBlock { Text = label, FontSize = 13, Foreground = TextSecondary, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 6, 0) };
+            Grid.SetColumn(tb, 2);
+            g.Children.Add(tb);
+
+            if (rightBadge != null)
+            {
+                FrameworkElement fe = rightBadge as FrameworkElement;
+                if (fe != null) fe.Margin = new Thickness(0, 0, 14, 0);
+                Grid.SetColumn(rightBadge, 3);
+                g.Children.Add(rightBadge);
+            }
+
+            row.Child = g;
+            row.Tag = new object[] { tb, icon };
+            row.MouseEnter += delegate { if (_activeTab != key) row.Background = Brush("#181A22"); };
+            row.MouseLeave += delegate { if (_activeTab != key) row.Background = Brushes.Transparent; };
+            row.MouseLeftButtonUp += delegate { SetActiveTab(key); };
+
+            _navItems[key] = row;
+            _navBars[key] = bar;
+            return row;
+        }
+
+        private Button MakeCaptionButton(string symbol, RoutedEventHandler onClick, bool isClose)
+        {
+            Button btn = new Button();
+            btn.Content = symbol;
+            btn.Width = 44;
+            btn.Height = 32;
+            btn.FontSize = 11;
+            btn.Foreground = TextSecondary;
+            btn.Background = Brushes.Transparent;
+            btn.BorderThickness = new Thickness(0);
+            btn.Cursor = Cursors.Hand;
+            WindowChrome.SetIsHitTestVisibleInChrome(btn, true);
+
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "bd";
+            bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, isClose ? Brush("#C42B1C") : BgHover, "bd"));
+            hover.Setters.Add(new Setter(Control.ForegroundProperty, TextPrimary));
+            tpl.Triggers.Add(hover);
+
+            btn.Template = tpl;
+            btn.Click += onClick;
+            return btn;
+        }
+
+        private Button MakePrimaryButton(string text, RoutedEventHandler onClick)
+        {
+            Button btn = new Button();
+            btn.Content = text;
+            btn.Height = 34;
+            btn.Padding = new Thickness(16, 0, 16, 0);
+            btn.FontSize = 13;
+            btn.FontWeight = FontWeights.SemiBold;
+            btn.Foreground = TextPrimary;
+            btn.Background = AccentCoral;
+            btn.BorderThickness = new Thickness(0);
+            btn.Cursor = Cursors.Hand;
+
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "bd";
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+            bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, AccentCoralHover, "bd"));
+            tpl.Triggers.Add(hover);
+            Trigger dis = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            dis.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
+            tpl.Triggers.Add(dis);
+
+            btn.Template = tpl;
+            btn.Click += onClick;
+            return btn;
+        }
+
+        private Button MakeSecondaryButton(string text, RoutedEventHandler onClick)
+        {
+            Button btn = new Button();
+            btn.Content = text;
+            btn.Height = 32;
+            btn.Padding = new Thickness(13, 0, 13, 0);
+            btn.FontSize = 12.5;
+            btn.Foreground = TextPrimary;
+            btn.Background = BgCard;
+            btn.BorderBrush = BorderCard;
+            btn.BorderThickness = new Thickness(1);
+            btn.Cursor = Cursors.Hand;
+
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "bd";
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
+            bd.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Control.BorderBrushProperty));
+            bd.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Control.BorderThicknessProperty));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+            bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, BgHover, "bd"));
+            tpl.Triggers.Add(hover);
+            Trigger dis = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+            dis.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45));
+            tpl.Triggers.Add(dis);
+
+            btn.Template = tpl;
+            btn.Click += onClick;
+            return btn;
+        }
+
+        private Button MakeIconButton(string pathData, string tooltip, RoutedEventHandler onClick)
+        {
+            Button btn = new Button();
+            btn.Width = 28;
+            btn.Height = 28;
+            btn.ToolTip = tooltip;
+            btn.Background = Brushes.Transparent;
+            btn.BorderThickness = new Thickness(0);
+            btn.Cursor = Cursors.Hand;
+
+            System.Windows.Shapes.Path p = new System.Windows.Shapes.Path();
+            p.Data = Geometry.Parse(pathData);
+            p.Stroke = TextSecondary;
+            p.StrokeThickness = 1.4;
+            p.StrokeStartLineCap = PenLineCap.Round;
+            p.StrokeEndLineCap = PenLineCap.Round;
+            p.StrokeLineJoin = PenLineJoin.Round;
+            p.Width = 14;
+            p.Height = 14;
+            p.Stretch = Stretch.Uniform;
+            btn.Content = p;
+
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.Name = "bd";
+            bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+
+            Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, BgHover, "bd"));
+            tpl.Triggers.Add(hover);
+
+            btn.Template = tpl;
+            btn.Click += onClick;
+            return btn;
+        }
+
+        private UIElement MakeToggleSwitch(bool isOn, bool enabled, Action<bool> onChanged)
+        {
+            Border track = new Border();
+            track.Width = 38;
+            track.Height = 20;
+            track.CornerRadius = new CornerRadius(10);
+            track.Background = isOn ? AccentCoral : ToggleOffTrack;
+            track.Opacity = enabled ? 1.0 : 0.45;
+            track.Cursor = enabled ? Cursors.Hand : Cursors.Arrow;
+            track.VerticalAlignment = VerticalAlignment.Center;
+            track.Margin = new Thickness(8, 0, 6, 0);
+
+            Ellipse knob = new Ellipse();
+            knob.Width = 14;
+            knob.Height = 14;
+            knob.Fill = TextPrimary;
+            knob.VerticalAlignment = VerticalAlignment.Center;
+            knob.HorizontalAlignment = isOn ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            knob.Margin = new Thickness(3, 0, 3, 0);
+            track.Child = knob;
+
+            if (enabled)
+            {
+                track.MouseLeftButtonUp += delegate { onChanged(!isOn); };
+            }
+            return track;
+        }
+
+        private void SetActiveTab(string tab)
+        {
+            _activeTab = tab;
+            foreach (KeyValuePair<string, Border> kv in _navItems)
+            {
+                bool active = kv.Key == tab;
+                kv.Value.Background = active ? BgNavActive : Brushes.Transparent;
+                _navBars[kv.Key].Background = active ? AccentCoral : Brushes.Transparent;
+                object[] parts = (object[])kv.Value.Tag;
+                TextBlock tb = (TextBlock)parts[0];
+                System.Windows.Shapes.Path ic = (System.Windows.Shapes.Path)parts[1];
+                tb.Foreground = active ? TextPrimary : TextSecondary;
+                tb.FontWeight = active ? FontWeights.Medium : FontWeights.Normal;
+                ic.Stroke = active ? TextPrimary : TextSecondary;
+            }
+            RenderActiveTab();
+        }
+
+        private void RefreshAll()
+        {
+            _status = AppCore.InspectWingVIn(_wingvinFolder, _appDir);
+            _lastRun = _status.Found ? AppCore.ParseLastRun(_status.Folder) : new LastRunSummary();
+            _mods = _status.Found ? AppCore.ScanMods(_status.Folder, _lastRun) : new List<ModEntry>();
+            _crash = _status.Found ? AppCore.AnalyzeLatestCrash(_status.Folder, _mods, _lastRun) : new CrashAnalysis();
+            UpdateChromeStatus();
+            RenderActiveTab();
+        }
+
+        private void UpdateChromeStatus()
+        {
+            string displayVer = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.6";
+            _versionPillText.Text = "v" + displayVer;
+            _navModsCount.Text = _mods.Count.ToString();
+
+            // Update pill
+            if (!_status.Found || string.IsNullOrEmpty(_status.InstalledReVISEVersion))
+            {
+                _navUpdatePill.Background = PillAmberBg;
+                _navUpdatePillText.Foreground = PillAmberFg;
+                _navUpdatePillText.Text = "Install";
+            }
+            else if (AppCore.IsVersionNewer(_status.BundledReVISEVersion, _status.InstalledReVISEVersion) ||
+                     AppCore.IsVersionNewer(_latestGitHubVersion, _status.InstalledReVISEVersion))
+            {
+                _navUpdatePill.Background = PillAmberBg;
+                _navUpdatePillText.Foreground = PillAmberFg;
+                _navUpdatePillText.Text = "Update";
+            }
+            else
+            {
+                _navUpdatePill.Background = PillNeutralBg;
+                _navUpdatePillText.Foreground = TextSecondary;
+                _navUpdatePillText.Text = "Up to date";
+            }
+
+            // Last run indicator dot
+            if (!_lastRun.HasLog) _navLastRunDot.Fill = TextMuted;
+            else if (_lastRun.FailedMods.Count > 0 || _lastRun.Clashes.Count > 0) _navLastRunDot.Fill = PillAmberFg;
+            else _navLastRunDot.Fill = PillGreenFg;
+
+            // WingVIn pinned card
+            if (!_status.Found)
+            {
+                _wingvinDot.Fill = PillAmberFg;
+                _wingvinTitle.Text = "WingVIn not found";
+                _wingvinSub.Text = "Pick folder in Install & Update";
+                _launchBtn.IsEnabled = false;
+                _launchBtn.Content = "WingVIn Not Found";
+            }
+            else if (_status.Running)
+            {
+                _wingvinDot.Fill = PillGreenFg;
+                _wingvinTitle.Text = "WingVIn " + (_status.WingVInVersion ?? "") + " • Running";
+                _wingvinSub.Text = _status.LastBackupText;
+                _launchBtn.IsEnabled = false;
+                _launchBtn.Content = "WingVIn Running";
+            }
+            else
+            {
+                _wingvinDot.Fill = PillGreenFg;
+                _wingvinTitle.Text = string.IsNullOrEmpty(_status.WingVInVersion)
+                    ? "WingVIn • Ready"
+                    : "WingVIn " + _status.WingVInVersion + " • Ready";
+                _wingvinSub.Text = _status.LastBackupText;
+                _launchBtn.IsEnabled = true;
+                _launchBtn.Content = "Launch WingVIn";
+            }
+
+            // Footer
+            int totalLoaded = _lastRun.LoadedMods.Count;
+            int totalFailed = _lastRun.FailedMods.Count;
+            string runSummary = !_lastRun.HasLog
+                ? "No game run logged yet"
+                : string.Format("Last run: {0} of {1} mods started cleanly", totalLoaded, totalLoaded + totalFailed);
+            string clashSummary = _lastRun.Clashes.Count == 1 ? "1 clash found" : (_lastRun.Clashes.Count + " clashes found");
+            string verState = AppCore.IsVersionNewer(_latestGitHubVersion, displayVer)
+                ? "v" + _latestGitHubVersion + " available"
+                : "v" + displayVer + " Up to date";
+            _footerText.Text = runSummary + "   •   " + clashSummary + "   •   " + verState;
+        }
+
+        private void RenderActiveTab()
+        {
+            if (_activeTab == "mods") _mainContent.Content = BuildModsView();
+            else if (_activeTab == "install") _mainContent.Content = BuildInstallView();
+            else if (_activeTab == "lastrun") _mainContent.Content = BuildLastRunView();
+            else if (_activeTab == "crash") _mainContent.Content = BuildCrashView();
+            else if (_activeTab == "bug") _mainContent.Content = BuildBugReportView();
+        }
+
+        // ==================== VIEW 1: MY MODS ====================
+        private UIElement BuildModsView()
+        {
+            Grid g = new Grid();
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Banner (optional)
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Drop zone
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Search + Filters
+            g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // List
+
+            // Header row
+            Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel titleStack = new StackPanel();
+            titleStack.Children.Add(new TextBlock { Text = "My Mods", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+            titleStack.Children.Add(new TextBlock { Text = "Drop mods here — ReVISE places and loads each mod the right way", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetColumn(titleStack, 0);
+            hdr.Children.Add(titleStack);
+
+            StackPanel topBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Button openFolderBtn = MakeSecondaryButton("Open Folder", OnOpenModsFolder);
+            openFolderBtn.Margin = new Thickness(0, 0, 8, 0);
+            Button bugBtn = MakeSecondaryButton("Make Bug Report", delegate { RunBugReportAction(); });
+            topBtns.Children.Add(openFolderBtn);
+            topBtns.Children.Add(bugBtn);
+            Grid.SetColumn(topBtns, 1);
+            hdr.Children.Add(topBtns);
+
+            Grid.SetRow(hdr, 0);
+            g.Children.Add(hdr);
+
+            // Optional feedback banner
+            if (!string.IsNullOrEmpty(_bannerText))
+            {
+                Border banner = new Border();
+                banner.Background = _bannerIsError ? PillRedBg : BgCard;
+                banner.BorderBrush = _bannerIsError ? PillRedFg : BorderCard;
+                banner.BorderThickness = new Thickness(1);
+                banner.CornerRadius = new CornerRadius(8);
+                banner.Padding = new Thickness(12, 9, 12, 9);
+                banner.Margin = new Thickness(0, 0, 0, 12);
+
+                Grid bg = new Grid();
+                bg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                bg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                TextBlock bt = new TextBlock { Text = _bannerText, FontSize = 12.5, Foreground = _bannerIsError ? PillRedFg : TextPrimary, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(bt, 0);
+                bg.Children.Add(bt);
+                Button dismiss = MakeIconButton("M5,5 L15,15 M15,5 L5,15", "Dismiss", delegate { _bannerText = ""; RenderActiveTab(); });
+                Grid.SetColumn(dismiss, 1);
+                bg.Children.Add(dismiss);
+                banner.Child = bg;
+                Grid.SetRow(banner, 1);
+                g.Children.Add(banner);
+            }
+
+            // Drag-and-drop zone (dashed flat border, zero gradient)
+            Grid dropHost = new Grid { Margin = new Thickness(0, 0, 0, 14), AllowDrop = true };
+            Rectangle dashRect = new Rectangle();
+            dashRect.RadiusX = 9;
+            dashRect.RadiusY = 9;
+            dashRect.Fill = BgCardSubtle;
+            dashRect.Stroke = BorderDash;
+            dashRect.StrokeThickness = 1.2;
+            dashRect.StrokeDashArray = new DoubleCollection(new double[] { 4, 3 });
+            dropHost.Children.Add(dashRect);
+
+            Grid dropInner = new Grid { Margin = new Thickness(18, 16, 18, 16) };
+            dropInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            dropInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dropInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Border uploadBox = new Border { Width = 38, Height = 38, CornerRadius = new CornerRadius(8), Background = BgCard, BorderBrush = BorderCard, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            System.Windows.Shapes.Path upIcon = new System.Windows.Shapes.Path { Data = Geometry.Parse("M11,15 L11,5 M7,9 L11,5 L15,9 M4,17 L18,17"), Stroke = TextSecondary, StrokeThickness = 1.5, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Width = 16, Height = 16, Stretch = Stretch.Uniform };
+            uploadBox.Child = upIcon;
+            Grid.SetColumn(uploadBox, 0);
+            dropInner.Children.Add(uploadBox);
+
+            StackPanel dropText = new StackPanel { Margin = new Thickness(14, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
+            dropText.Children.Add(new TextBlock { Text = "Drop any mod here to install", FontSize = 14, FontWeight = FontWeights.Medium, Foreground = TextPrimary });
+            StackPanel chips = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
+            foreach (string fmt in new string[] { "ZIP", "7Z", "ASI", "DLL", "LUAU", "FOLDER" })
+            {
+                Border chip = new Border { Background = BgCard, BorderBrush = BorderCard, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 6, 0) };
+                chip.Child = new TextBlock { Text = fmt, FontSize = 10.5, Foreground = TextSecondary };
+                chips.Children.Add(chip);
+            }
+            dropText.Children.Add(chips);
+            Grid.SetColumn(dropText, 1);
+            dropInner.Children.Add(dropText);
+
+            Button browseBtn = MakeSecondaryButton("Browse Files", OnBrowseModFiles);
+            browseBtn.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(browseBtn, 2);
+            dropInner.Children.Add(browseBtn);
+
+            dropHost.Children.Add(dropInner);
+            dropHost.DragEnter += delegate(object s, DragEventArgs ev)
+            {
+                if (ev.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    ev.Effects = DragDropEffects.Copy;
+                    dashRect.Stroke = AccentCoral;
+                    dashRect.Fill = Brush("#1D1B22");
+                }
+                else ev.Effects = DragDropEffects.None;
+                ev.Handled = true;
+            };
+            dropHost.DragLeave += delegate
+            {
+                dashRect.Stroke = BorderDash;
+                dashRect.Fill = BgCardSubtle;
+            };
+            dropHost.Drop += delegate(object s, DragEventArgs ev)
+            {
+                dashRect.Stroke = BorderDash;
+                dashRect.Fill = BgCardSubtle;
+                if (ev.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    string[] paths = (string[])ev.Data.GetData(DataFormats.FileDrop);
+                    HandleDropItems(paths);
+                }
+                ev.Handled = true;
+            };
+
+            Grid.SetRow(dropHost, 2);
+            g.Children.Add(dropHost);
+
+            // Search + segmented filter tabs
+            Grid barRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
+            barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            Border searchBox = new Border { Background = BgInput, BorderBrush = BorderCard, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Height = 32, Padding = new Thickness(10, 0, 10, 0) };
+            Grid sg = new Grid();
+            TextBox tb = new TextBox { Text = _searchQuery, Background = Brushes.Transparent, Foreground = TextPrimary, CaretBrush = TextPrimary, BorderThickness = new Thickness(0), VerticalContentAlignment = VerticalAlignment.Center, FontSize = 12.5 };
+            TextBlock ph = new TextBlock { Text = string.Format("Search {0} mods...", _mods.Count), Foreground = TextMuted, VerticalAlignment = VerticalAlignment.Center, FontSize = 12.5, IsHitTestVisible = false, Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed };
+            tb.TextChanged += delegate
+            {
+                _searchQuery = tb.Text;
+                ph.Visibility = string.IsNullOrEmpty(_searchQuery) ? Visibility.Visible : Visibility.Collapsed;
+                RebuildModListPanel((StackPanel)g.Tag);
+            };
+            sg.Children.Add(ph);
+            sg.Children.Add(tb);
+            searchBox.Child = sg;
+            Grid.SetColumn(searchBox, 0);
+            barRow.Children.Add(searchBox);
+
+            int activeCount = _mods.Count(m => m.Enabled);
+            int attnCount = _mods.Count(m => m.Status != ModStatus.Ready);
+
+            Border segBorder = new Border { Background = BgCardSubtle, BorderBrush = BorderCard, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(3) };
+            StackPanel seg = new StackPanel { Orientation = Orientation.Horizontal };
+            seg.Children.Add(MakeFilterChip("all", "All", _mods.Count));
+            seg.Children.Add(MakeFilterChip("active", "Active", activeCount));
+            seg.Children.Add(MakeFilterChip("attention", "Needs Attention", attnCount));
+            segBorder.Child = seg;
+            Grid.SetColumn(segBorder, 2);
+            barRow.Children.Add(segBorder);
+
+            Grid.SetRow(barRow, 3);
+            g.Children.Add(barRow);
+
+            // Mod cards list
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            StackPanel listPanel = new StackPanel();
+            g.Tag = listPanel;
+            RebuildModListPanel(listPanel);
+            sv.Content = listPanel;
+            Grid.SetRow(sv, 4);
+            g.Children.Add(sv);
+
+            return g;
+        }
+
+        private UIElement MakeFilterChip(string mode, string label, int count)
+        {
+            bool selected = _filterMode == mode;
+            Border b = new Border();
+            b.Background = selected ? BgHover : Brushes.Transparent;
+            b.CornerRadius = new CornerRadius(5);
+            b.Padding = new Thickness(10, 4, 10, 4);
+            b.Cursor = Cursors.Hand;
+
+            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal };
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 12, Foreground = selected ? TextPrimary : TextSecondary, FontWeight = selected ? FontWeights.Medium : FontWeights.Normal });
+            Border cPill = new Border { Background = selected ? PillNeutralBg : BgCard, CornerRadius = new CornerRadius(8), Padding = new Thickness(5, 0, 5, 0), Margin = new Thickness(6, 0, 0, 0) };
+            cPill.Child = new TextBlock { Text = count.ToString(), FontSize = 10.5, Foreground = TextSecondary };
+            sp.Children.Add(cPill);
+            b.Child = sp;
+
+            b.MouseLeftButtonUp += delegate { _filterMode = mode; RenderActiveTab(); };
+            return b;
+        }
+
+        private void RebuildModListPanel(StackPanel panel)
+        {
+            if (panel == null) return;
+            panel.Children.Clear();
+
+            if (!_status.Found)
+            {
+                panel.Children.Add(MakeEmptyState("WingVIn folder not found yet", "Open Install & Update to choose your WingVIn folder."));
+                return;
+            }
+
+            IEnumerable<ModEntry> items = _mods;
+            if (_filterMode == "active") items = items.Where(m => m.Enabled);
+            else if (_filterMode == "attention") items = items.Where(m => m.Status != ModStatus.Ready);
+
+            if (!string.IsNullOrEmpty(_searchQuery))
+            {
+                string q = _searchQuery.Trim();
+                items = items.Where(m =>
+                    (m.Name != null && m.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (m.CategoryLabel != null && m.CategoryLabel.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0));
+            }
+
+            List<ModEntry> shown = items.ToList();
+            if (shown.Count == 0)
+            {
+                panel.Children.Add(MakeEmptyState(
+                    _mods.Count == 0 ? "No mods installed yet" : "No mods match your filter",
+                    _mods.Count == 0 ? "Drop a ZIP, .7z, .asi, .dll, or .luau file above to add your first mod." : "Try clearing your search or switching back to All."));
+                return;
+            }
+
+            foreach (ModEntry mod in shown)
+            {
+                panel.Children.Add(MakeModCard(mod));
+            }
+        }
+
+        private UIElement MakeEmptyState(string title, string sub)
+        {
+            Border b = new Border { Background = BgCardSubtle, BorderBrush = BorderCard, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(24, 28, 24, 28), Margin = new Thickness(0, 6, 0, 0) };
+            StackPanel sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            sp.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.Medium, Foreground = TextPrimary, HorizontalAlignment = HorizontalAlignment.Center });
+            sp.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = TextSecondary, Margin = new Thickness(0, 5, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
+            b.Child = sp;
+            return b;
+        }
+
+        private UIElement MakeModCard(ModEntry mod)
+        {
+            Border card = new Border();
+            card.Background = BgCard;
+            card.BorderBrush = BorderCard;
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(9);
+            card.Padding = new Thickness(14, 11, 14, 11);
+            card.Margin = new Thickness(0, 0, 0, 8);
+            card.ToolTip = mod.Reason;
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Icon
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Name/Sub
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Status pill
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Extra action
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Toggle
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Folder
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Trash
+
+            // Flat monochrome icon box (exact v3 restraint)
+            Border iconBox = new Border { Width = 36, Height = 36, CornerRadius = new CornerRadius(8), Background = BgCardSubtle, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
+            string icPath = mod.Category == ModCategory.Script
+                ? "M6,5 L14,5 L17,8 L17,17 L6,17 Z M9,10 L14,10 M9,13 L13,13"
+                : (mod.Category == ModCategory.Package
+                    ? "M4,7 L11,3 L18,7 L18,15 L11,19 L4,15 Z M4,7 L11,11 L18,7 M11,11 L11,19"
+                    : (mod.Category == ModCategory.Outfitters
+                        ? "M7,4 L11,6 L15,4 L18,7 L16,10 L15,9 L15,18 L7,18 L7,9 L6,10 L4,7 Z"
+                        : "M4,6 L18,6 L18,16 L4,16 Z M7,10 L10,10 M7,13 L14,13"));
+            System.Windows.Shapes.Path ic = new System.Windows.Shapes.Path { Data = Geometry.Parse(icPath), Stroke = TextSecondary, StrokeThickness = 1.4, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = 16, Height = 16, Stretch = Stretch.Uniform };
+            iconBox.Child = ic;
+            Grid.SetColumn(iconBox, 0);
+            g.Children.Add(iconBox);
+
+            // Title & subtitle
+            StackPanel info = new StackPanel { Margin = new Thickness(13, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            StackPanel nameRow = new StackPanel { Orientation = Orientation.Horizontal };
+            nameRow.Children.Add(new TextBlock { Text = mod.Name, FontSize = 13.5, FontWeight = FontWeights.Medium, Foreground = mod.Enabled ? TextPrimary : TextSecondary });
+            if (!string.IsNullOrEmpty(mod.Version))
+            {
+                nameRow.Children.Add(new TextBlock { Text = "  v" + mod.Version, FontSize = 11.5, Foreground = TextMuted, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(2, 0, 0, 1) });
+            }
+            info.Children.Add(nameRow);
+            info.Children.Add(new TextBlock { Text = mod.CategoryLabel, FontSize = 11.5, Foreground = TextSecondary, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+            Grid.SetColumn(info, 1);
+            g.Children.Add(info);
+
+            // Flat status pill
+            SolidColorBrush pBg = mod.Status == ModStatus.Ready ? PillGreenBg : (mod.Status == ModStatus.NeedsAttention ? PillAmberBg : PillRedBg);
+            SolidColorBrush pFg = mod.Status == ModStatus.Ready ? PillGreenFg : (mod.Status == ModStatus.NeedsAttention ? PillAmberFg : PillRedFg);
+            Border statusPill = new Border { Background = pBg, CornerRadius = new CornerRadius(11), Padding = new Thickness(10, 4, 10, 4), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 6, 0) };
+            statusPill.Child = new TextBlock { Text = mod.StatusLabel, FontSize = 11.5, FontWeight = FontWeights.Medium, Foreground = pFg };
+            Grid.SetColumn(statusPill, 2);
+            g.Children.Add(statusPill);
+
+            // Contextual action button (Run Setup or Fix Folder)
+            if (mod.NeedsOutfittersSetup)
+            {
+                Button runSetup = MakeSecondaryButton("Run Setup", delegate { OnBrowseModFiles(null, null); });
+                runSetup.Height = 26;
+                runSetup.FontSize = 11.5;
+                runSetup.Padding = new Thickness(10, 0, 10, 0);
+                runSetup.Margin = new Thickness(0, 0, 4, 0);
+                Grid.SetColumn(runSetup, 3);
+                g.Children.Add(runSetup);
+            }
+            else if (mod.MisplacedInEarly)
+            {
+                Button fixBtn = MakeSecondaryButton("Fix Folder", delegate { OnFixMisplaced(mod); });
+                fixBtn.Height = 26;
+                fixBtn.FontSize = 11.5;
+                fixBtn.Padding = new Thickness(10, 0, 10, 0);
+                fixBtn.Margin = new Thickness(0, 0, 4, 0);
+                Grid.SetColumn(fixBtn, 3);
+                g.Children.Add(fixBtn);
+            }
+
+            // Toggle switch
+            UIElement sw = MakeToggleSwitch(mod.Enabled, mod.CanToggle && !_status.Running, delegate(bool nextOn) { OnToggleMod(mod, nextOn); });
+            Grid.SetColumn(sw, 4);
+            g.Children.Add(sw);
+
+            // Open folder icon
+            Button folderBtn = MakeIconButton("M3,6 L9,6 L11,8 L19,8 L19,17 L3,17 Z", "Open mod folder", delegate { OpenInExplorer(mod.PrimaryPath); });
+            folderBtn.Margin = new Thickness(2, 0, 0, 0);
+            Grid.SetColumn(folderBtn, 5);
+            g.Children.Add(folderBtn);
+
+            // Remove to backup icon
+            if (mod.CanRemove)
+            {
+                Button delBtn = MakeIconButton("M4,6 L18,6 M8,6 L8,4 L14,4 L14,6 M6,6 L7,18 L15,18 L16,6", "Remove mod (moves to backup)", delegate { OnRemoveMod(mod); });
+                delBtn.Margin = new Thickness(2, 0, 0, 0);
+                Grid.SetColumn(delBtn, 6);
+                g.Children.Add(delBtn);
+            }
+
+            card.Child = g;
+            return card;
+        }
+
+        // ==================== VIEW 2: INSTALL & UPDATE ====================
+        private UIElement BuildInstallView()
+        {
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            StackPanel sp = new StackPanel();
+
+            sp.Children.Add(new TextBlock { Text = "Install & Update", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+            sp.Children.Add(new TextBlock { Text = "Choose your WingVIn folder, install or update ReVISE, and back up your saves", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 18) });
+
+            // WingVIn Folder Card
+            Border folderCard = MakeSectionCard("WingVIn Folder");
+            StackPanel fBody = (StackPanel)folderCard.Child;
+            Grid fg = new Grid { Margin = new Thickness(0, 6, 0, 0) };
+            fg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            TextBlock pathText = new TextBlock { Text = _status.Found ? _status.Folder : "Not selected", FontSize = 13, Foreground = _status.Found ? TextPrimary : PillAmberFg, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            Grid.SetColumn(pathText, 0);
+            fg.Children.Add(pathText);
+            Button changeBtn = MakeSecondaryButton("Choose Folder...", OnChooseWingVInFolder);
+            Grid.SetColumn(changeBtn, 1);
+            fg.Children.Add(changeBtn);
+            fBody.Children.Add(fg);
+            sp.Children.Add(folderCard);
+
+            // ReVISE Version & Actions Card
+            Border verCard = MakeSectionCard("ReVISE Installation");
+            StackPanel vBody = (StackPanel)verCard.Child;
+            vBody.Children.Add(new TextBlock { Text = "Installed in WingVIn: " + (_status.InstalledReVISEVersion ?? "Not installed"), FontSize = 13, Foreground = TextPrimary, Margin = new Thickness(0, 4, 0, 2) });
+            vBody.Children.Add(new TextBlock { Text = "Bundled with this app: " + (_status.BundledReVISEVersion ?? "Not found beside ReVISE.exe"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 2) });
+            vBody.Children.Add(new TextBlock { Text = "Latest on GitHub: " + (_latestGitHubVersion ?? "Click Check GitHub"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 12) });
+
+            StackPanel btnRow = new StackPanel { Orientation = Orientation.Horizontal };
+            Button installBtn = MakePrimaryButton(string.IsNullOrEmpty(_status.InstalledReVISEVersion) ? "Install ReVISE" : "Reinstall Bundled ReVISE", OnInstallReVISE);
+            installBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_bundledViseDir);
+            installBtn.Margin = new Thickness(0, 0, 8, 0);
+
+            Button updateBtn = MakeSecondaryButton("Update from GitHub", OnUpdateReVISE);
+            updateBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_status.InstalledReVISEVersion);
+            updateBtn.Margin = new Thickness(0, 0, 8, 0);
+
+            Button backupBtn = MakeSecondaryButton("Backup Saves", OnBackupSaves);
+            backupBtn.IsEnabled = _status.Found;
+            backupBtn.Margin = new Thickness(0, 0, 8, 0);
+
+            Button shortcutBtn = MakeSecondaryButton("Create Desktop Shortcut", OnCreateDesktopShortcut);
+            btnRow.Children.Add(installBtn);
+            btnRow.Children.Add(updateBtn);
+            btnRow.Children.Add(backupBtn);
+            btnRow.Children.Add(shortcutBtn);
+            vBody.Children.Add(btnRow);
+            sp.Children.Add(verCard);
+
+            if (!string.IsNullOrEmpty(_actionLog))
+            {
+                Border logCard = MakeSectionCard("Last Action Output");
+                StackPanel lBody = (StackPanel)logCard.Child;
+                TextBox logBox = new TextBox
+                {
+                    Text = _actionLog,
+                    IsReadOnly = true,
+                    Background = BgInput,
+                    Foreground = TextSecondary,
+                    BorderBrush = BorderSubtle,
+                    BorderThickness = new Thickness(1),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11.5,
+                    Padding = new Thickness(10),
+                    TextWrapping = TextWrapping.Wrap,
+                    MinHeight = 90,
+                    MaxHeight = 200,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    Margin = new Thickness(0, 6, 0, 0)
+                };
+                lBody.Children.Add(logBox);
+                sp.Children.Add(logCard);
+            }
+
+            sv.Content = sp;
+            return sv;
+        }
+
+        // ==================== VIEW 3: LAST RUN ====================
+        private UIElement BuildLastRunView()
+        {
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            StackPanel sp = new StackPanel();
+
+            Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            StackPanel ts = new StackPanel();
+            ts.Children.Add(new TextBlock { Text = "Last Run", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+            ts.Children.Add(new TextBlock { Text = "What ReVISE loaded and any warnings from your last game session", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetColumn(ts, 0);
+            hdr.Children.Add(ts);
+            if (_lastRun.HasLog)
+            {
+                Button openLog = MakeSecondaryButton("Open vise.log", delegate { OpenFile(_lastRun.LogPath); });
+                Grid.SetColumn(openLog, 1);
+                hdr.Children.Add(openLog);
+            }
+            sp.Children.Add(hdr);
+
+            if (!_lastRun.HasLog)
+            {
+                sp.Children.Add(MakeEmptyState("No vise.log found yet", "Launch WingVIn once with ReVISE enabled to see which mods started cleanly."));
+                sv.Content = sp;
+                return sv;
+            }
+
+            if (_lastRun.Clashes.Count > 0)
+            {
+                Border clashCard = MakeSectionCard("Clashes Detected");
+                clashCard.BorderBrush = PillAmberFg;
+                StackPanel cb = (StackPanel)clashCard.Child;
+                foreach (string c in _lastRun.Clashes)
+                    cb.Children.Add(new TextBlock { Text = "• " + c, FontSize = 12.5, Foreground = PillAmberFg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(clashCard);
+            }
+
+            if (_lastRun.FailedMods.Count > 0)
+            {
+                Border failCard = MakeSectionCard("Mods With Errors (" + _lastRun.FailedMods.Count + ")");
+                StackPanel fb = (StackPanel)failCard.Child;
+                foreach (string f in _lastRun.FailedMods)
+                    fb.Children.Add(new TextBlock { Text = "• " + f, FontSize = 12.5, Foreground = PillRedFg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(failCard);
+            }
+
+            Border okCard = MakeSectionCard("Loaded Cleanly (" + _lastRun.LoadedMods.Count + ")");
+            StackPanel ob = (StackPanel)okCard.Child;
+            if (_lastRun.LoadedMods.Count == 0)
+            {
+                ob.Children.Add(new TextBlock { Text = "No external plugins or early DLLs were logged in the last run.", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 4, 0, 0) });
+            }
+            else
+            {
+                foreach (string l in _lastRun.LoadedMods)
+                    ob.Children.Add(new TextBlock { Text = "• " + l, FontSize = 12.5, Foreground = PillGreenFg, Margin = new Thickness(0, 2, 0, 0) });
+            }
+            sp.Children.Add(okCard);
+
+            sv.Content = sp;
+            return sv;
+        }
+
+        // ==================== VIEW 4: CRASH HELPER ====================
+        private UIElement BuildCrashView()
+        {
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            StackPanel sp = new StackPanel();
+
+            sp.Children.Add(new TextBlock { Text = "Crash Helper", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+            sp.Children.Add(new TextBlock { Text = "Checks WingVIn's newest crash file and ReVISE's log to spot the likely cause", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 18) });
+
+            if (!_crash.HasCrash)
+            {
+                Border ok = new Border { Background = PillGreenBg, BorderBrush = Brush("#254A3A"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(18, 16, 18, 16) };
+                StackPanel okSp = new StackPanel();
+                okSp.Children.Add(new TextBlock { Text = "No recent crashes found", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = PillGreenFg });
+                okSp.Children.Add(new TextBlock { Text = "Everything looks clean in WingVIn's logs folder.", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 4, 0, 0) });
+                ok.Child = okSp;
+                sp.Children.Add(ok);
+                sv.Content = sp;
+                return sv;
+            }
+
+            Border card = MakeSectionCard("Latest Crash Report");
+            StackPanel body = (StackPanel)card.Child;
+            body.Children.Add(new TextBlock { Text = _crash.Summary, FontSize = 13.5, Foreground = TextPrimary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 12) });
+
+            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+            if (!string.IsNullOrEmpty(_crash.LikelyModPath))
+            {
+                ModEntry culprit = _mods.FirstOrDefault(m => string.Equals(m.PrimaryPath, _crash.LikelyModPath, StringComparison.OrdinalIgnoreCase) && m.Enabled && m.CanToggle);
+                if (culprit != null)
+                {
+                    Button disBtn = MakePrimaryButton("Turn Off " + culprit.Name, delegate { OnToggleMod(culprit, false); });
+                    disBtn.IsEnabled = !_status.Running;
+                    disBtn.Margin = new Thickness(0, 0, 8, 0);
+                    actions.Children.Add(disBtn);
+                }
+            }
+            if (!string.IsNullOrEmpty(_crash.CrashFilePath))
+            {
+                Button openCrash = MakeSecondaryButton("Open Crash File", delegate { OpenFile(_crash.CrashFilePath); });
+                openCrash.Margin = new Thickness(0, 0, 8, 0);
+                actions.Children.Add(openCrash);
+            }
+            Button bugBtn = MakeSecondaryButton("Make Bug Report & Open GitHub", delegate { RunBugReportAction(); });
+            actions.Children.Add(bugBtn);
+            body.Children.Add(actions);
+
+            if (!string.IsNullOrEmpty(_crash.Excerpt))
+            {
+                TextBox tb = new TextBox
+                {
+                    Text = _crash.Excerpt,
+                    IsReadOnly = true,
+                    Background = BgInput,
+                    Foreground = TextSecondary,
+                    BorderBrush = BorderSubtle,
+                    BorderThickness = new Thickness(1),
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11.5,
+                    Padding = new Thickness(10),
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 260,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+                };
+                body.Children.Add(tb);
+            }
+            sp.Children.Add(card);
+            sv.Content = sp;
+            return sv;
+        }
+
+        // ==================== VIEW 5: BUG REPORT ====================
+        private UIElement BuildBugReportView()
+        {
+            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            StackPanel sp = new StackPanel();
+
+            sp.Children.Add(new TextBlock { Text = "Bug Report", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+            sp.Children.Add(new TextBlock { Text = "Packs your logs into one private ZIP and opens the GitHub bug form automatically", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 18) });
+
+            Border card = MakeSectionCard("One-Click Bug Report");
+            StackPanel body = (StackPanel)card.Child;
+            body.Children.Add(new TextBlock
+            {
+                Text = "What goes into the ZIP:\n" +
+                       "• ReVISE and WingVIn versions plus your mod folder lists\n" +
+                       "• The last run of vise.log, the newest WingVIn log, and any crash-*.txt\n" +
+                       "• vise.ini (with any DevBridge token stripped) and small mod logs\n\n" +
+                       "Privacy: your Windows user name and PC name are automatically removed from every file in the ZIP. " +
+                       "When the ZIP is ready, ReVISE opens the folder and opens the GitHub bug form in your browser so you can drag the ZIP right in.",
+                FontSize = 12.5,
+                Foreground = TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 16)
+            });
+
+            StackPanel btns = new StackPanel { Orientation = Orientation.Horizontal };
+            Button makeBtn = MakePrimaryButton("Make Bug Report & Open GitHub", delegate { RunBugReportAction(); });
+            makeBtn.IsEnabled = _status.Found;
+            makeBtn.Margin = new Thickness(0, 0, 8, 0);
+            btns.Children.Add(makeBtn);
+
+            if (!string.IsNullOrEmpty(_lastBugZipPath) && File.Exists(_lastBugZipPath))
+            {
+                Button showZip = MakeSecondaryButton("Show ZIP in Explorer", delegate { OpenInExplorer(_lastBugZipPath); });
+                showZip.Margin = new Thickness(0, 0, 8, 0);
+                btns.Children.Add(showZip);
+            }
+
+            Button formOnly = MakeSecondaryButton("Open GitHub Form Only", delegate { OpenUrl(AppCore.GitHubBugFormUrl); });
+            btns.Children.Add(formOnly);
+            body.Children.Add(btns);
+
+            if (!string.IsNullOrEmpty(_lastBugZipPath))
+            {
+                body.Children.Add(new TextBlock { Text = "Last ZIP created: " + _lastBugZipPath, FontSize = 12, Foreground = PillGreenFg, Margin = new Thickness(0, 12, 0, 0), TextWrapping = TextWrapping.Wrap });
+            }
+
+            sp.Children.Add(card);
+            sv.Content = sp;
+            return sv;
+        }
+
+        private Border MakeSectionCard(string title)
+        {
+            Border card = new Border { Background = BgCard, BorderBrush = BorderCard, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(16, 14, 16, 16), Margin = new Thickness(0, 0, 0, 12) };
+            StackPanel body = new StackPanel();
+            body.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary, Margin = new Thickness(0, 0, 0, 6) });
+            card.Child = body;
+            return card;
+        }
+
+        // ==================== ACTIONS ====================
+        private string ResolveHelperScript(string name)
+        {
+            if (!string.IsNullOrEmpty(_bundledViseDir))
+            {
+                string p = Path.Combine(_bundledViseDir, name);
+                if (File.Exists(p)) return p;
+            }
+            if (_status.Found)
+            {
+                string p2 = Path.Combine(_status.Folder, @"mods\vise", name);
+                if (File.Exists(p2)) return p2;
+            }
+            string direct = Path.Combine(_appDir, name);
+            return File.Exists(direct) ? direct : null;
+        }
+
+        private void OnLaunchWingVIn(object sender, RoutedEventArgs e)
+        {
+            if (!_status.Found || _status.Running) return;
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = Path.Combine(_status.Folder, "WingVIn.exe");
+                psi.WorkingDirectory = _status.Folder;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                SetBanner("Started WingVIn.", false);
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                SetBanner("Could not launch WingVIn: " + ex.Message, true);
+            }
+        }
+
+        private void OnOpenModsFolder(object sender, RoutedEventArgs e)
+        {
+            if (!_status.Found) return;
+            string dataDir = Path.Combine(_status.Folder, @"mods\.pengvin\data\vise");
+            if (!Directory.Exists(dataDir)) Directory.CreateDirectory(dataDir);
+            Process.Start("explorer.exe", "\"" + dataDir + "\"");
+        }
+
+        private void OnBrowseModFiles(object sender, RoutedEventArgs e)
+        {
+            Microsoft.Win32.OpenFileDialog dlg = new Microsoft.Win32.OpenFileDialog();
+            dlg.Title = "Choose mod files to add to ReVISE";
+            dlg.Multiselect = true;
+            dlg.Filter = "Mods (*.zip;*.7z;*.asi;*.dll;*.luau)|*.zip;*.7z;*.asi;*.dll;*.luau|All files (*.*)|*.*";
+            if (dlg.ShowDialog(this) == true && dlg.FileNames.Length > 0)
+            {
+                HandleDropItems(dlg.FileNames);
+            }
+        }
+
+        private void HandleDropItems(string[] paths)
+        {
+            if (paths == null || paths.Length == 0) return;
+            if (!_status.Found)
+            {
+                SetBanner("Choose your WingVIn folder in Install & Update first.", true);
+                return;
+            }
+            string script = ResolveHelperScript("add-mod.ps1");
+            if (script == null)
+            {
+                SetBanner("add-mod.ps1 was not found beside ReVISE.exe.", true);
+                return;
+            }
+            // Quote all paths cleanly for PowerShell -Items
+            string itemsArg = string.Join(",", paths.Select(p => "'" + p.Replace("'", "''") + "'"));
+            string args = "-Folder '" + _status.Folder.Replace("'", "''") + "' -Items " + itemsArg;
+
+            // Let add-mod.ps1 run its clean confirmation/Outfitters dialog when interactive, or quiet for direct add
+            bool looksLikeOutfitters = paths.Any(p => p.IndexOf("outfit", StringComparison.OrdinalIgnoreCase) >= 0 || p.IndexOf("wardrobe", StringComparison.OrdinalIgnoreCase) >= 0);
+            _busy = true;
+            SetBanner("Inspecting and adding " + paths.Length + (paths.Length == 1 ? " item..." : " items..."), false);
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ScriptRunResult res;
+                try
+                {
+                    if (looksLikeOutfitters)
+                    {
+                        res = AppCore.RunPowerShellScript(script, args, true);
+                    }
+                    else
+                    {
+                        res = AppCore.RunPowerShellScript(script, args + " -Quiet", false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    res = new ScriptRunResult { ExitCode = 1, Output = ex.Message };
+                }
+
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    _busy = false;
+                    string summary = FormatAddModSummary(res.Output, res.ExitCode == 0);
+                    SetBanner(summary, res.ExitCode != 0);
+                    RefreshAll();
+                });
+            });
+        }
+
+        private static string FormatAddModSummary(string output, bool ok)
+        {
+            if (string.IsNullOrEmpty(output)) return ok ? "Mod installation finished." : "Could not add the selected mod.";
+            List<string> lines = new List<string>();
+            foreach (string raw in output.Split('\n'))
+            {
+                string l = raw.Trim();
+                if (l.Length == 0) continue;
+                if (l.StartsWith("ADDED ")) lines.Add("Added: " + l.Substring(6));
+                else if (l.StartsWith("NOTE ")) lines.Add(l.Substring(5));
+                else if (l.StartsWith("OUTFITTERS ")) lines.Add(l);
+                else if (l.StartsWith("WARNING ")) lines.Add(l);
+                else if (!ok) lines.Add(l);
+            }
+            if (lines.Count == 0) return ok ? "Done." : output.Split('\n')[0].Trim();
+            return string.Join("  •  ", lines.Take(3));
+        }
+
+        private void OnToggleMod(ModEntry mod, bool enable)
+        {
+            if (_status.Running)
+            {
+                SetBanner("Close WingVIn before turning mods on or off.", true);
+                return;
+            }
+            try
+            {
+                AppCore.ToggleMod(_status.Folder, mod, enable);
+                SetBanner(mod.Name + (enable ? " turned on." : " turned off (settings kept)."), false);
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                SetBanner("Could not change " + mod.Name + ": " + ex.Message, true);
+            }
+        }
+
+        private void OnFixMisplaced(ModEntry mod)
+        {
+            if (_status.Running)
+            {
+                SetBanner("Close WingVIn before moving mods.", true);
+                return;
+            }
+            try
+            {
+                AppCore.FixMisplacedPlugin(_status.Folder, mod);
+                SetBanner("Moved " + mod.Name + " to user-plugins and kept its settings.", false);
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                SetBanner("Could not move " + mod.Name + ": " + ex.Message, true);
+            }
+        }
+
+        private void OnRemoveMod(ModEntry mod)
+        {
+            if (_status.Running)
+            {
+                SetBanner("Close WingVIn before removing mods.", true);
+                return;
+            }
+            MessageBoxResult ans = MessageBox.Show(this,
+                "Remove " + mod.Name + "?\n\nNothing is deleted permanently — it will be moved to ReVISE's backup folder (replaced).",
+                "Remove Mod", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (ans != MessageBoxResult.Yes) return;
+            try
+            {
+                string dst = AppCore.RemoveModToBackup(_status.Folder, mod);
+                SetBanner("Removed " + mod.Name + " (backup saved in replaced folder).", false);
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                SetBanner("Could not remove " + mod.Name + ": " + ex.Message, true);
+            }
+        }
+
+        private void OnChooseWingVInFolder(object sender, RoutedEventArgs e)
+        {
+            using (WinForms.FolderBrowserDialog dlg = new WinForms.FolderBrowserDialog())
+            {
+                dlg.Description = "Choose the folder that has WingVIn.exe in it.";
+                dlg.ShowNewFolderButton = false;
+                if (!string.IsNullOrEmpty(_wingvinFolder) && Directory.Exists(_wingvinFolder))
+                    dlg.SelectedPath = _wingvinFolder;
+                if (dlg.ShowDialog() == WinForms.DialogResult.OK)
+                {
+                    if (AppCore.IsValidWingVInFolder(dlg.SelectedPath))
+                    {
+                        _wingvinFolder = dlg.SelectedPath;
+                        SetBanner("Selected WingVIn folder: " + _wingvinFolder, false);
+                        RefreshAll();
+                    }
+                    else
+                    {
+                        MessageBox.Show(this, "There is no WingVIn.exe in:\n" + dlg.SelectedPath, "WingVIn Not Found", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
+            }
+        }
+
+        private void OnInstallReVISE(object sender, RoutedEventArgs e)
+        {
+            string script = ResolveHelperScript("install.ps1");
+            if (script == null) { _actionLog = "install.ps1 not found beside ReVISE.exe."; RenderActiveTab(); return; }
+            RunInstallAction(script, "-Folder '" + _status.Folder.Replace("'", "''") + "' -Quiet", "Installing ReVISE...");
+        }
+
+        private void OnUpdateReVISE(object sender, RoutedEventArgs e)
+        {
+            string script = ResolveHelperScript("update.ps1");
+            if (script == null) { _actionLog = "update.ps1 not found."; RenderActiveTab(); return; }
+            // Interactive so the updater asks before downloading from GitHub
+            RunInstallAction(script, "-Folder '" + _status.Folder.Replace("'", "''") + "'", "Running ReVISE updater...", true);
+        }
+
+        private void RunInstallAction(string script, string args, string msg, bool interactive = false)
+        {
+            _busy = true;
+            _actionLog = msg;
+            RenderActiveTab();
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ScriptRunResult res;
+                try { res = AppCore.RunPowerShellScript(script, args, interactive); }
+                catch (Exception ex) { res = new ScriptRunResult { ExitCode = 1, Output = ex.Message }; }
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    _busy = false;
+                    _actionLog = string.IsNullOrEmpty(res.Output) ? (res.ExitCode == 0 ? "Completed." : "Finished with code " + res.ExitCode) : res.Output;
+                    RefreshAll();
+                });
+            });
+        }
+
+        private void OnBackupSaves(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string dst = AppCore.BackupSaves(_status.Folder);
+                if (dst == null)
+                    _actionLog = "No WingVIn saves folder with files was found yet.";
+                else
+                    _actionLog = "Saves backed up cleanly to:\n" + dst;
+                RefreshAll();
+            }
+            catch (Exception ex)
+            {
+                _actionLog = "Backup failed: " + ex.Message;
+                RenderActiveTab();
+            }
+        }
+
+        private void OnCreateDesktopShortcut(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                string lnk = Path.Combine(desktop, "ReVISE.lnk");
+                string psCmd = string.Format(
+                    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{0}'); $s.TargetPath = '{1}'; $s.WorkingDirectory = '{2}'; $s.Save()",
+                    lnk.Replace("'", "''"), exe.Replace("'", "''"), Path.GetDirectoryName(exe).Replace("'", "''"));
+                ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"" + psCmd + "\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                using (Process p = Process.Start(psi)) p.WaitForExit();
+                _actionLog = "Desktop shortcut created: " + lnk;
+                RenderActiveTab();
+            }
+            catch (Exception ex)
+            {
+                _actionLog = "Could not create shortcut: " + ex.Message;
+                RenderActiveTab();
+            }
+        }
+
+        private void RunBugReportAction()
+        {
+            if (!_status.Found)
+            {
+                SetBanner("Choose your WingVIn folder first.", true);
+                return;
+            }
+            string script = ResolveHelperScript("bug-report.ps1");
+            if (script == null)
+            {
+                SetBanner("bug-report.ps1 not found beside ReVISE.exe.", true);
+                return;
+            }
+            _busy = true;
+            SetBanner("Creating scrubbed bug report ZIP...", false);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ScriptRunResult res;
+                try
+                {
+                    res = AppCore.RunPowerShellScript(script, "-Folder '" + _status.Folder.Replace("'", "''") + "' -Quiet", false);
+                }
+                catch (Exception ex)
+                {
+                    res = new ScriptRunResult { ExitCode = 1, Output = ex.Message };
+                }
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    _busy = false;
+                    if (res.ExitCode == 0)
+                    {
+                        string zipPath = null;
+                        foreach (string line in (res.Output ?? "").Split('\n'))
+                        {
+                            string t = line.Trim();
+                            if (t.StartsWith("REPORT ")) zipPath = t.Substring(7).Trim();
+                        }
+                        if (!string.IsNullOrEmpty(zipPath))
+                        {
+                            _lastBugZipPath = zipPath;
+                            OpenInExplorer(zipPath);
+                        }
+                        // Automatically open the GitHub issue maker in the user's browser!
+                        OpenUrl(AppCore.GitHubBugFormUrl);
+                        SetBanner("Bug report ZIP ready and GitHub bug form opened in your browser.", false);
+                        RenderActiveTab();
+                    }
+                    else
+                    {
+                        SetBanner("Bug report failed: " + res.Output, true);
+                    }
+                });
+            });
+        }
+
+        private void SetBanner(string text, bool isError)
+        {
+            _bannerText = text;
+            _bannerIsError = isError;
+            if (_activeTab == "mods") RenderActiveTab();
+        }
+
+        private static void OpenInExplorer(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) Process.Start("explorer.exe", "/select,\"" + path + "\"");
+                else if (Directory.Exists(path)) Process.Start("explorer.exe", "\"" + path + "\"");
+            }
+            catch { }
+        }
+
+        private static void OpenFile(string path)
+        {
+            try
+            {
+                if (File.Exists(path)) Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch { }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch { }
+        }
+    }
+}

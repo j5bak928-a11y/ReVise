@@ -15,3 +15,4 @@ cp vise/third_party/vicerpf-core/LICENSE.txt dist/vise/LICENSE-vicerpf-core-MIT.
 bash wingvin/tools/companions.sh "$(cygpath -m "$PWD/dist/vise")"
 # What a player starts to put it in WingVIn, and to add mods. A release ZIP holds these files and the folder vise.
 cp wingvin/installer/{install,update,add-mod,add-mod-window,bug-report,wingvin}.ps1 dist/vise/; cp wingvin/installer/*.bat dist/
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$PWD/wingvin/app/build-app.ps1")" -Out "$(cygpath -w "$PWD/dist/ReVISE.exe")"

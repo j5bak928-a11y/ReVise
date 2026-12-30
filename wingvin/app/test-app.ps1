@@ -1,0 +1,198 @@
+# Unit tests for wingvin/app/AppCore.cs (compiles a tiny console test runner with csc.exe).
+#   powershell -NoProfile -ExecutionPolicy Bypass -File wingvin/app/test-app.ps1
+$ErrorActionPreference = 'Stop'
+$appDir = $PSScriptRoot
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('revise-app-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $temp | Out-Null
+
+try {
+    $testCs = Join-Path $temp 'Tests.cs'
+    $testExe = Join-Path $temp 'Tests.exe'
+    [IO.File]::WriteAllText($testCs, @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using ReVISEApp;
+
+public static class Tests
+{
+    private static int _failed = 0;
+
+    private static void Check(string name, bool ok)
+    {
+        if (ok) Console.WriteLine("ok    " + name);
+        else { Console.WriteLine("WRONG " + name); _failed++; }
+    }
+
+    private static void Put(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, text, new UTF8Encoding(false));
+    }
+
+    private static byte[] MakeMinimalPe(string exportName, string extraAscii)
+    {
+        byte[] b = new byte[0x600];
+        BitConverter.GetBytes((ushort)0x5A4D).CopyTo(b, 0);
+        BitConverter.GetBytes(0x80).CopyTo(b, 60);
+        BitConverter.GetBytes((uint)0x4550).CopyTo(b, 0x80);
+        BitConverter.GetBytes((ushort)0x8664).CopyTo(b, 0x84);
+        BitConverter.GetBytes((ushort)1).CopyTo(b, 0x86);
+        BitConverter.GetBytes((ushort)0xF0).CopyTo(b, 0x94);
+        BitConverter.GetBytes((ushort)0x20B).CopyTo(b, 0x98);
+        BitConverter.GetBytes((uint)16).CopyTo(b, 0x104);
+        if (!string.IsNullOrEmpty(exportName))
+        {
+            BitConverter.GetBytes((uint)0x1000).CopyTo(b, 0x108);
+            BitConverter.GetBytes((uint)0x100).CopyTo(b, 0x10C);
+        }
+        BitConverter.GetBytes((uint)0x400).CopyTo(b, 0x190);
+        BitConverter.GetBytes((uint)0x1000).CopyTo(b, 0x194);
+        BitConverter.GetBytes((uint)0x400).CopyTo(b, 0x198);
+        BitConverter.GetBytes((uint)0x200).CopyTo(b, 0x19C);
+        if (!string.IsNullOrEmpty(exportName))
+        {
+            BitConverter.GetBytes((uint)1).CopyTo(b, 0x218);
+            BitConverter.GetBytes((uint)0x1040).CopyTo(b, 0x220);
+            BitConverter.GetBytes((uint)0x1050).CopyTo(b, 0x240);
+            Encoding.ASCII.GetBytes(exportName + "\0").CopyTo(b, 0x250);
+        }
+        if (!string.IsNullOrEmpty(extraAscii))
+        {
+            byte[] ex = Encoding.ASCII.GetBytes(extraAscii + "\0");
+            Array.Copy(ex, 0, b, 0x300, Math.Min(ex.Length, 0x200));
+        }
+        return b;
+    }
+
+    public static int Main()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "revise-app-core-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string wv = Path.Combine(root, "WingVIn");
+            string mods = Path.Combine(wv, "mods");
+            string data = Path.Combine(mods, @".pengvin\data\vise");
+            Put(Path.Combine(wv, "WingVIn.exe"), "");
+            Put(Path.Combine(mods, @"vise\vise.dll"), "");
+            Put(Path.Combine(mods, @"vise\mod.toml"), "id = \"vise\"\nversion = \"0.2.6\"\n");
+            Put(Path.Combine(wv, @"logs\wingvin.log"), "WingVIn version=0.1.21\nstarted\n");
+            Put(Path.Combine(wv, @"saves\slot1.sav"), "save-data");
+
+            // 1. InspectWingVIn
+            WingVInStatus st = AppCore.InspectWingVIn(wv, root);
+            Check("InspectWingVIn detects folder, WingVIn version and ReVISE version",
+                st.Found && st.WingVInVersion == "0.1.21" && st.InstalledReVISEVersion == "0.2.6");
+
+            // 2. Put various mods in folders
+            Directory.CreateDirectory(Path.Combine(data, "user-plugins"));
+            Directory.CreateDirectory(Path.Combine(data, "early"));
+            Directory.CreateDirectory(Path.Combine(data, "user-scripts"));
+            Directory.CreateDirectory(Path.Combine(data, @"packages\my-pack"));
+
+            File.WriteAllBytes(Path.Combine(data, @"user-plugins\EnhancedGore.asi"), MakeMinimalPe(null, "ViceHook.dll"));
+            Put(Path.Combine(data, @"user-plugins\EnhancedGore.ini"), "gore=1");
+            File.WriteAllBytes(Path.Combine(data, @"user-plugins\LootGoblin.asi"), MakeMinimalPe("shvi_plugin_load", null));
+            File.WriteAllBytes(Path.Combine(data, @"early\DriveHUD.dll"), MakeMinimalPe(null, "D3D12CreateDevice"));
+            File.WriteAllBytes(Path.Combine(data, @"early\MisplacedPlugin.asi"), MakeMinimalPe("vise_plugin_init", null));
+            Put(Path.Combine(data, @"early\MisplacedPlugin.ini"), "keep=yes");
+            Put(Path.Combine(data, @"user-scripts\hello.luau"), "print('hi')");
+            Put(Path.Combine(data, @"packages\my-pack\vise.mod.json"), "{\"id\":\"my-pack\",\"name\":\"My Pack\",\"version\":\"1.2\"}");
+
+            // Outfitters + Native Quit clash
+            Put(Path.Combine(mods, @"vise\windows\WardrobeStudio.asi"), "x");
+            Put(Path.Combine(mods, @"vise\windows\WardrobeStudioArchives.dll"), "x");
+            Put(Path.Combine(mods, @"vise\windows\rpf\common.rpf"), "x");
+            Put(Path.Combine(mods, @"native-quit\mod.toml"), "id = \"native-quit\"\nname = \"Native Quit\"\nversion = \"0.5.1\"\n");
+            Put(Path.Combine(mods, @".pengvin\state.toml"), "[enabled]\nvise = true\nnative-quit = true\n");
+
+            // Last run log
+            Put(Path.Combine(mods, @".pengvin\logs\vise.log"),
+                "[INFO] VISE 0.2.5\n[INFO] loaded plugin 'OldMod.asi'\n" +
+                "[INFO] VISE 0.2.6\n" +
+                "[INFO] loaded plugin 'EnhancedGore.asi' of the player\n" +
+                "[INFO] loaded plugin 'LootGoblin.asi' of the player\n" +
+                "[ERROR] plugin 'BadMod.asi': failed to init\n");
+
+            LastRunSummary lr = AppCore.ParseLastRun(wv);
+            Check("ParseLastRun reads only latest run",
+                lr.HasLog && lr.ReVISEVersion == "0.2.6" && lr.LoadedMods.Count == 2 && lr.FailedMods.Count == 1);
+
+            List<ModEntry> list = AppCore.ScanMods(wv, lr);
+            ModEntry gore = list.FirstOrDefault(m => m.Name == "Enhanced Gore");
+            ModEntry shvi = list.FirstOrDefault(m => m.Name == "Loot Goblin");
+            ModEntry dh = list.FirstOrDefault(m => m.Name == "Drive HUD");
+            ModEntry misp = list.FirstOrDefault(m => m.Name == "Misplaced Plugin");
+            ModEntry ows = list.FirstOrDefault(m => m.Id == "leonida-outfitters");
+            ModEntry pkg = list.FirstOrDefault(m => m.Id == "package:my-pack");
+
+            Check("ScanMods classifies ViceHook plugin as Ready with last-run note",
+                gore != null && gore.Status == ModStatus.Ready && gore.LastRunNote == "Loaded last run");
+            Check("ScanMods classifies ScriptHook VI plugin as Ready",
+                shvi != null && shvi.Status == ModStatus.Ready && shvi.CategoryLabel.StartsWith("ScriptHook VI"));
+            Check("ScanMods marks D3D12 mod as DoesNotWorkYet",
+                dh != null && dh.Status == ModStatus.DoesNotWorkYet && dh.Reason.Contains("Direct3D 12"));
+            Check("ScanMods flags misplaced plugin in early",
+                misp != null && misp.Status == ModStatus.NeedsAttention && misp.MisplacedInEarly);
+            Check("ScanMods detects Native Quit + Outfitters clash",
+                ows != null && ows.Status == ModStatus.NeedsAttention && lr.Clashes.Count == 1);
+            Check("ScanMods reads VISE package name and version",
+                pkg != null && pkg.Name == "My Pack" && pkg.Version == "1.2");
+
+            // 3. Toggle off & back on preserves .ini settings
+            AppCore.ToggleMod(wv, gore, false);
+            Check("ToggleMod off moves binary to disabled and keeps .ini",
+                !gore.Enabled &&
+                File.Exists(Path.Combine(data, @"user-plugins\disabled\EnhancedGore.asi")) &&
+                File.Exists(Path.Combine(data, @"user-plugins\EnhancedGore.ini")));
+            AppCore.ToggleMod(wv, gore, true);
+            Check("ToggleMod back on restores binary",
+                gore.Enabled && File.Exists(Path.Combine(data, @"user-plugins\EnhancedGore.asi")));
+
+            // 4. Fix misplaced plugin moves binary + .ini to user-plugins
+            AppCore.FixMisplacedPlugin(wv, misp);
+            Check("FixMisplacedPlugin moves binary and .ini to user-plugins",
+                File.Exists(Path.Combine(data, @"user-plugins\MisplacedPlugin.asi")) &&
+                File.Exists(Path.Combine(data, @"user-plugins\MisplacedPlugin.ini")) &&
+                !File.Exists(Path.Combine(data, @"early\MisplacedPlugin.asi")));
+
+            // 5. RemoveModToBackup never deletes permanently
+            string backupPath = AppCore.RemoveModToBackup(wv, shvi);
+            Check("RemoveModToBackup moves file to replaced backup folder",
+                !string.IsNullOrEmpty(backupPath) && File.Exists(backupPath) &&
+                !File.Exists(Path.Combine(data, @"user-plugins\LootGoblin.asi")));
+
+            // 6. BackupSaves copies saves cleanly
+            string saveBak = AppCore.BackupSaves(wv);
+            Check("BackupSaves copies saves without touching originals",
+                !string.IsNullOrEmpty(saveBak) &&
+                File.Exists(Path.Combine(saveBak, "slot1.sav")) &&
+                File.Exists(Path.Combine(wv, @"saves\slot1.sav")));
+
+            // 7. Crash Helper identifies culprit mod
+            Put(Path.Combine(wv, @"logs\crash-20261230.txt"), "Exception 0xc0000005 in EnhancedGore.asi+0x1234\n");
+            CrashAnalysis ca = AppCore.AnalyzeLatestCrash(wv, list, lr);
+            Check("Crash Helper spots culprit mod in crash file",
+                ca.HasCrash && ca.LikelyModName == "Enhanced Gore");
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+        if (_failed > 0) { Console.WriteLine(_failed + " wrong"); return 1; }
+        Console.WriteLine("All right.");
+        return 0;
+    }
+}
+'@, (New-Object Text.UTF8Encoding $false))
+
+    & $csc /nologo /target:exe /platform:x64 "/out:$testExe" /r:System.Core.dll (Join-Path $appDir 'AppCore.cs') $testCs
+    if ($LASTEXITCODE -ne 0) { throw "csc failed compiling app tests" }
+    & $testExe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} finally {
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
