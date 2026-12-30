@@ -1683,8 +1683,8 @@ namespace ReVISEApp
                 return;
             }
             // Quote all paths cleanly for PowerShell -Items
-            string itemsArg = string.Join(",", paths.Select(p => "'" + p.Replace("'", "''") + "'"));
-            string args = "-Folder '" + _status.Folder.Replace("'", "''") + "' -Items " + itemsArg;
+            string itemsArg = "@(" + string.Join(",", paths.Select(p => AppCore.PsQuote(p))) + ")";
+            string args = "-Folder " + AppCore.PsQuote(_status.Folder) + " -Items " + itemsArg;
 
             // Let add-mod.ps1 run its clean confirmation/Outfitters dialog when interactive, or quiet for direct add
             bool looksLikeOutfitters = paths.Any(p => p.IndexOf("outfit", StringComparison.OrdinalIgnoreCase) >= 0 || p.IndexOf("wardrobe", StringComparison.OrdinalIgnoreCase) >= 0);
@@ -1827,7 +1827,7 @@ namespace ReVISEApp
         {
             string script = ResolveHelperScript("install.ps1");
             if (script == null) { _actionLog = "install.ps1 not found beside ReVISE.exe."; RenderActiveTab(); return; }
-            RunInstallAction(script, "-Folder '" + _status.Folder.Replace("'", "''") + "' -Quiet", "Installing ReVISE...");
+            RunInstallAction(script, "-Folder " + AppCore.PsQuote(_status.Folder) + " -Quiet", "Installing ReVISE...");
         }
 
         private void OnUpdateReVISE(object sender, RoutedEventArgs e)
@@ -1835,7 +1835,7 @@ namespace ReVISEApp
             string script = ResolveHelperScript("update.ps1");
             if (script == null) { _actionLog = "update.ps1 not found."; RenderActiveTab(); return; }
             // Interactive so the updater asks before downloading from GitHub
-            RunInstallAction(script, "-Folder '" + _status.Folder.Replace("'", "''") + "'", "Running ReVISE updater...", true);
+            RunInstallAction(script, "-Folder " + AppCore.PsQuote(_status.Folder), "Running ReVISE updater...", true);
         }
 
         private void RunInstallAction(string script, string args, string msg, bool interactive = false)
@@ -1883,12 +1883,10 @@ namespace ReVISEApp
                 string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
                 string lnk = Path.Combine(desktop, "ReVISE.lnk");
                 string psCmd = string.Format(
-                    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut('{0}'); $s.TargetPath = '{1}'; $s.WorkingDirectory = '{2}'; $s.Save()",
-                    lnk.Replace("'", "''"), exe.Replace("'", "''"), Path.GetDirectoryName(exe).Replace("'", "''"));
-                ProcessStartInfo psi = new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"" + psCmd + "\"");
-                psi.CreateNoWindow = true;
-                psi.UseShellExecute = false;
-                using (Process p = Process.Start(psi)) p.WaitForExit();
+                    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut({0}); $s.TargetPath = {1}; $s.WorkingDirectory = {2}; $s.Save()",
+                    AppCore.PsQuote(lnk), AppCore.PsQuote(exe), AppCore.PsQuote(Path.GetDirectoryName(exe)));
+                ScriptRunResult res = AppCore.RunPowerShellCommand(psCmd, false);
+                if (res.ExitCode != 0) throw new InvalidOperationException(res.Output);
                 _actionLog = "Desktop shortcut created: " + lnk;
                 RenderActiveTab();
             }
@@ -1919,7 +1917,7 @@ namespace ReVISEApp
                 ScriptRunResult res;
                 try
                 {
-                    res = AppCore.RunPowerShellScript(script, "-Folder '" + _status.Folder.Replace("'", "''") + "' -Quiet", false);
+                    res = AppCore.RunPowerShellScript(script, "-Folder " + AppCore.PsQuote(_status.Folder) + " -Quiet", false);
                 }
                 catch (Exception ex)
                 {

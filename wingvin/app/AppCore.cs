@@ -1229,13 +1229,20 @@ namespace ReVISEApp
             catch { return false; }
         }
 
-        public static ScriptRunResult RunPowerShellScript(string scriptPath, string arguments, bool showWindow)
+        public static string PsQuote(string value)
+        {
+            if (value == null) return "''";
+            return "'" + value.Replace("'", "''") + "'";
+        }
+
+        public static ScriptRunResult RunPowerShellCommand(string command, bool showWindow)
         {
             ScriptRunResult res = new ScriptRunResult();
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(command));
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = ps;
-            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -File \"" + scriptPath + "\" " + arguments;
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -STA -EncodedCommand " + encoded;
             psi.UseShellExecute = showWindow;
             psi.CreateNoWindow = !showWindow;
             if (!showWindow)
@@ -1260,6 +1267,14 @@ namespace ReVISEApp
                 res.Output = sb.ToString().Trim();
             }
             return res;
+        }
+
+        public static ScriptRunResult RunPowerShellScript(string scriptPath, string arguments, bool showWindow)
+        {
+            string cmd = "& " + PsQuote(scriptPath);
+            if (!string.IsNullOrEmpty(arguments)) cmd += " " + arguments;
+            cmd += "; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }";
+            return RunPowerShellCommand(cmd, showWindow);
         }
     }
 }

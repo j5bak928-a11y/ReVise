@@ -177,6 +177,29 @@ public static class Tests
             CrashAnalysis ca = AppCore.AnalyzeLatestCrash(wv, list, lr);
             Check("Crash Helper spots culprit mod in crash file",
                 ca.HasCrash && ca.LikelyModName == "Enhanced Gore");
+
+            // 8. RunPowerShellScript passes single-quoted paths (with spaces & apostrophes) and arrays cleanly
+            string probeScript = Path.Combine(root, "O'Brien scripts", "probe.ps1");
+            Put(probeScript,
+                "param([string]$Folder, [string[]]$Items, [switch]$Quiet, [int]$Code = 0)\n" +
+                "Write-Output (\"FOLDER=\" + $Folder)\n" +
+                "Write-Output (\"COUNT=\" + $Items.Count)\n" +
+                "Write-Output (\"ITEMS=\" + ($Items -join '|'))\n" +
+                "Write-Output (\"QUIET=\" + $Quiet.IsPresent)\n" +
+                "exit $Code\n");
+            string spacedFolder = Path.Combine(root, "O'Brien's WingVIn");
+            string psArgs = "-Folder " + AppCore.PsQuote(spacedFolder) +
+                            " -Items @(" + AppCore.PsQuote(@"C:\mod a\first.zip") + "," + AppCore.PsQuote(@"C:\O'Neil\second.7z") + ") -Quiet -Code 0";
+            ScriptRunResult psRes = AppCore.RunPowerShellScript(probeScript, psArgs, false);
+            Check("RunPowerShellScript passes quoted folder, array items and exit code cleanly",
+                psRes.ExitCode == 0 &&
+                psRes.Output.Contains("FOLDER=" + spacedFolder) &&
+                psRes.Output.Contains("COUNT=2") &&
+                psRes.Output.Contains(@"ITEMS=C:\mod a\first.zip|C:\O'Neil\second.7z") &&
+                psRes.Output.Contains("QUIET=True"));
+            ScriptRunResult psExit2 = AppCore.RunPowerShellScript(probeScript, "-Folder " + AppCore.PsQuote(spacedFolder) + " -Code 2", false);
+            Check("RunPowerShellScript propagates non-zero exit code",
+                psExit2.ExitCode == 2);
         }
         finally
         {
