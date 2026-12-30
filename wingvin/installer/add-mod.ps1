@@ -50,7 +50,27 @@ function Read-Library([string]$path) {
         if ($rva) {
             for ($d = & $at $rva; [BitConverter]::ToUInt32($b, $d + 12); $d += 20) { $needs += & $name (& $at ([BitConverter]::ToUInt32($b, $d + 12))) }
         }
-        return [pscustomobject]@{ Exports = @($exports); Needs = @($needs) }
+        # Delay-load imports (directory 13): libraries loaded on first call.
+        if ([BitConverter]::ToUInt32($b, $optional + 108) -gt 13) {
+            $rva = [BitConverter]::ToUInt32($b, $optional + 216)
+            if ($rva) {
+                try {
+                    $imageBase = [BitConverter]::ToUInt64($b, $optional + 24)
+                    for ($d = & $at $rva; [BitConverter]::ToUInt32($b, $d + 4); $d += 32) {
+                        $attr = [BitConverter]::ToUInt32($b, $d)
+                        $nva = [BitConverter]::ToUInt32($b, $d + 4)
+                        $nrva = if ($attr -band 1) { $nva } else { [uint32]([uint64]$nva - $imageBase) }
+                        $needs += & $name (& $at $nrva)
+                    }
+                } catch {}
+            }
+        }
+        # Runtime lookup of ViceHook.dll / vise_core.dll via GetModuleHandle or LoadLibrary.
+        $ascii = [Text.Encoding]::ASCII.GetString($b)
+        $hasLateLib = ($ascii -match '(?i)(?<![A-Za-z0-9_])(ViceHook|vise_core)\.dll(?![A-Za-z0-9_])') -or
+                      ([Text.Encoding]::Unicode.GetString($b) -match '(?i)(?<![A-Za-z0-9_])(ViceHook|vise_core)\.dll(?![A-Za-z0-9_])')
+        $hasHookApi = $ascii -match '(?<![A-Za-z0-9_])(scriptRegister|scriptRegisterAdditionalThread|nativeInit|keyboardHandlerRegister|presentCallbackRegister|vise_core_get_ui_bridge)(?![A-Za-z0-9_])'
+        return [pscustomobject]@{ Exports = @($exports); Needs = @($needs); LateLib = $hasLateLib; HookApi = $hasHookApi }
     } catch { return $null }
 }
 
@@ -62,6 +82,8 @@ function Get-LibraryKind([IO.FileInfo]$file) {
     if (-not $library) { return 'broken' }
     if ($library.Exports -contains 'pengvin_mod_entry') { return 'wingvin' }
     if ($library.Exports -contains 'vise_plugin_init' -or $library.Needs -match '^(vise_core\.dll|ViceHook\.dll)$') { return 'plugin' }
+    if ($library.LateLib -and ($file.Extension -eq '.asi' -or $library.HookApi)) { return 'plugin' }
+    if ($file.Extension -eq '.asi' -and $library.HookApi) { return 'plugin' }
     if ($library.Needs -match '^(ScriptHook|Audacity)') { return 'other' }
     return 'early'
 }
@@ -243,14 +265,19 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     $files = @(Get-ChildItem -LiteralPath $path -File -Force)
     $folders = @(Get-ChildItem -LiteralPath $path -Directory -Force)
     $kinds = @{}
+    $siblingNeeds = @()
     $libraries = @($files | Where-Object { $_.Extension -in '.asi', '.dll' })
-    foreach ($file in $libraries) { $kinds[$file.Name] = Get-LibraryKind $file }
+    foreach ($file in $libraries) {
+        $kinds[$file.Name] = Get-LibraryKind $file
+        $lib = Read-Library $file.FullName
+        if ($lib) { $siblingNeeds += $lib.Needs }
+    }
     $hasPlugin = $kinds.Values -contains 'plugin'
     $targets = @()
     $rest = @()
     foreach ($file in $libraries) {
-        # A plain .dll next to a plugin is a part of that plugin.
-        if ($hasPlugin -and $file.Extension -eq '.dll' -and $kinds[$file.Name] -eq 'early') { $rest += $file; continue }
+        # A plain .dll next to a plugin (or imported by a sibling library) is a part of that plugin.
+        if ($hasPlugin -and $file.Extension -eq '.dll' -and ($kinds[$file.Name] -eq 'early' -or $siblingNeeds -contains $file.Name)) { $rest += $file; continue }
         $target = Add-Library $work $file $kinds[$file.Name] $mods $data
         if ($target -and $targets -notcontains $target) { $targets += $target }
     }

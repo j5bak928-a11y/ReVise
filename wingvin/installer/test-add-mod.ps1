@@ -70,6 +70,14 @@ try {
     Copy-Item "$env:SystemRoot\System32\choice.exe" "$in\earlymod\myearly.dll"
     $null = Add "$in\earlymod"
     Check 'early mod keeps .ini but skips setup.ps1 and install.ps1' ((Test-Path -LiteralPath "$data\early\myearly.dll") -and (Text "$data\early\myearly.ini") -eq 'cfg' -and -not (Test-Path -LiteralPath "$data\early\setup.ps1") -and -not (Test-Path -LiteralPath "$data\early\install.ps1"))
+    # Mods that load ViceHook.dll dynamically at runtime go to user-plugins.
+    $pe = [IO.File]::ReadAllBytes("$env:SystemRoot\System32\choice.exe")
+    New-Item -ItemType Directory -Force -Path "$in\late" | Out-Null
+    [IO.File]::WriteAllBytes("$in\late\late-a.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    [IO.File]::WriteAllBytes("$in\late\late-w.asi", ($pe + [Text.Encoding]::Unicode.GetBytes("`0ViceHook.dll`0")))
+    [IO.File]::WriteAllBytes("$in\late\late-d.dll", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0scriptRegister`0")))
+    $null = Add "$in\late\late-a.asi", "$in\late\late-w.asi", "$in\late\late-d.dll"
+    Check 'late ViceHook .asi (ASCII and UTF-16) and .dll go to user-plugins' ((Test-Path -LiteralPath "$data\user-plugins\late-a.asi") -and (Test-Path -LiteralPath "$data\user-plugins\late-w.asi") -and (Test-Path -LiteralPath "$data\user-plugins\late-d.asi"))
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'
