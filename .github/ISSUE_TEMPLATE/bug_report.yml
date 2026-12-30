@@ -57,7 +57,15 @@ body:
     id: mods
     attributes:
       label: Which mod is the problem?
-      description: Name the mod, its version, and a link to its page (if this is about a mod). The bug report ZIP already lists the rest of your mods.
+      description: Name the mod and its version. The bug report ZIP already lists the rest of your mods.
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link to the mod
+      description: The page where you downloaded the mod, such as GitHub or gta6-mods.fr. Not about a mod? Write "none".
+      placeholder: "https://github.com/..."
     validations:
       required: true
   - type: dropdown
