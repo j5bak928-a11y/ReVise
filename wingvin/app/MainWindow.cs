@@ -1353,12 +1353,17 @@ namespace ReVISEApp
             vBody.Children.Add(new TextBlock { Text = "Latest on GitHub: " + (_latestGitHubVersion ?? "Click Check GitHub"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 12) });
 
             StackPanel btnRow = new StackPanel { Orientation = Orientation.Horizontal };
-            Button installBtn = MakePrimaryButton(string.IsNullOrEmpty(_status.InstalledReVISEVersion) ? "Install ReVISE" : "Reinstall Bundled ReVISE", OnInstallReVISE);
+            bool installed = !string.IsNullOrEmpty(_status.InstalledReVISEVersion);
+            bool bundledNewer = AppCore.IsVersionNewer(_status.BundledReVISEVersion, _status.InstalledReVISEVersion);
+            bool installIsPrimary = !installed || bundledNewer;
+
+            string installLabel = !installed ? "Install ReVISE" : (bundledNewer ? ("Install Bundled v" + _status.BundledReVISEVersion) : "Reinstall Bundled ReVISE");
+            Button installBtn = installIsPrimary ? MakePrimaryButton(installLabel, OnInstallReVISE) : MakeSecondaryButton(installLabel, OnInstallReVISE);
             installBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_bundledViseDir);
             installBtn.Margin = new Thickness(0, 0, 8, 0);
 
-            Button updateBtn = MakeSecondaryButton("Update from GitHub", OnUpdateReVISE);
-            updateBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_status.InstalledReVISEVersion);
+            Button updateBtn = installIsPrimary ? MakeSecondaryButton("Update from GitHub", OnUpdateReVISE) : MakePrimaryButton("Update from GitHub", OnUpdateReVISE);
+            updateBtn.IsEnabled = _status.Found && !_status.Running && installed;
             updateBtn.Margin = new Thickness(0, 0, 8, 0);
 
             Button backupBtn = MakeSecondaryButton("Backup Saves", OnBackupSaves);
@@ -1366,8 +1371,16 @@ namespace ReVISEApp
             backupBtn.Margin = new Thickness(0, 0, 8, 0);
 
             Button shortcutBtn = MakeSecondaryButton("Create Desktop Shortcut", OnCreateDesktopShortcut);
-            btnRow.Children.Add(installBtn);
-            btnRow.Children.Add(updateBtn);
+            if (installIsPrimary)
+            {
+                btnRow.Children.Add(installBtn);
+                btnRow.Children.Add(updateBtn);
+            }
+            else
+            {
+                btnRow.Children.Add(updateBtn);
+                btnRow.Children.Add(installBtn);
+            }
             btnRow.Children.Add(backupBtn);
             btnRow.Children.Add(shortcutBtn);
             vBody.Children.Add(btnRow);
