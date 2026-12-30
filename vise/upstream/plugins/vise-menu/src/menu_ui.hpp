@@ -170,6 +170,9 @@ struct MenuSettings {
     // Adds a "Quit Game" row (with a confirm press) to the game's pause menu. Off by
     // default so it never doubles up with another mod that already adds one.
     bool pause_quit_row = false;
+    // ReVISE: the windows scripts open together with the menu (vise.ui.window in vise.ui.on_menu). Off by default:
+    // they open behind the menu, and most of these scripts have a page of their own in it.
+    bool script_windows = false;
     // Opt-in local Windows Named Pipe (\\.\pipe\VISE-Menu-Control) for Stream Deck / macro pads.
     // Strictly disabled by default; local current-user DACL only, zero network/TCP sockets.
     bool control_pipe_enabled = false;

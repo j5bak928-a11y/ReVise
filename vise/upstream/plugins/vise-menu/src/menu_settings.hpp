@@ -1275,7 +1275,7 @@ public:
         const MenuSettings ui = sanitize_menu_settings(data_.ui);
         const TrainerPreferences pr = sanitize_trainer_prefs(data_.prefs);
 
-        char ui_buf[1280]{};
+        char ui_buf[1536]{};
         const std::string esc_lang = menu_settings_detail::escape_json(ui.language);
         const char* const warning_mode = save_warning_mode_label(ui.save_warning_mode);
         std::snprintf(ui_buf, sizeof(ui_buf),
@@ -1297,6 +1297,7 @@ public:
                       "    \"sound_haptics\": %s,\n"
                       "    \"live_hover_previews\": %s,\n"
                       "    \"pause_quit_row\": %s,\n"
+                      "    \"script_windows\": %s,\n"
                       "    \"control_pipe_enabled\": %s,\n"
                       "    \"save_warning_mode\": \"%s\",\n"
                       "    \"language\": \"%s\"\n"
@@ -1318,6 +1319,7 @@ public:
                       ui.sound_haptics ? "true" : "false",
                       ui.live_hover_previews ? "true" : "false",
                       ui.pause_quit_row ? "true" : "false",
+                      ui.script_windows ? "true" : "false",
                       ui.control_pipe_enabled ? "true" : "false",
                       warning_mode,
                       esc_lang.c_str());
@@ -1533,6 +1535,10 @@ public:
             }
             if (menu_settings_detail::find_json_bool(obj, "pause_quit_row", bval)) {
                 parsed.ui.pause_quit_row = bval;
+                recognized = true;
+            }
+            if (menu_settings_detail::find_json_bool(obj, "script_windows", bval)) {
+                parsed.ui.script_windows = bval;
                 recognized = true;
             }
             if (menu_settings_detail::find_json_bool(obj, "control_pipe_enabled", bval)) {

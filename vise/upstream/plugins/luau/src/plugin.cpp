@@ -324,6 +324,8 @@ std::uint64_t current_thread_token() noexcept
 }
 
 std::atomic<std::uint64_t> g_next_spawn_owner_id{1u};
+// ReVISE: whether vise.ui.window draws in vise.ui.on_menu callbacks (vise_luau_set_script_windows).
+std::atomic<bool> g_script_windows{false};
 std::atomic<std::uint64_t> g_next_pose_owner_id{1u};
 std::atomic<std::uint64_t> g_next_shop_owner_id{1u};
 std::atomic<std::uint64_t> g_next_modshop_owner_id{1u};
@@ -2697,6 +2699,7 @@ public:
     void release_gameui_map_rows(const Script* restore = nullptr) noexcept;
     void inherit_gameui_map_rows(Script& retiring) noexcept;
     void dispatch_ui(bool overlay_open, const vise_luau_ui_bridge_v1& bridge);
+    bool in_menu_handler_ = false; // an on_menu callback runs, not an on_hud one
     std::size_t live_menu_handler_count() const noexcept
     {
         std::size_t count = 0u;
@@ -8179,6 +8182,9 @@ int Script::ui_window(lua_State* vm)
     const auto& bridge = self.require_ui_bridge(vm, "window");
     const char* title = luaL_checkstring(vm, 1);
     luaL_checktype(vm, 2, LUA_TFUNCTION);
+    // ReVISE: as a window that is closed. What the callback does outside its windows still runs.
+    if (self.in_menu_handler_ && !g_script_windows.load(std::memory_order_acquire))
+        return 0;
 
     float x = -1.0f;
     float y = -1.0f;
@@ -9063,8 +9069,10 @@ void Script::dispatch_ui(bool overlay_open, const vise_luau_ui_bridge_v1& bridge
 {
     ui_log_count_ = 0;
     if (overlay_open) {
+        in_menu_handler_ = true;
         for (std::size_t i = 0; i < menu_handler_count_; ++i)
             run_ui_handler(menu_handlers_[i], bridge);
+        in_menu_handler_ = false;
     }
     for (std::size_t i = 0; i < hud_handler_count_; ++i)
         run_ui_handler(hud_handlers_[i], bridge);
@@ -19955,6 +19963,12 @@ VISE_LUAU_FLUSH_STORAGE(void)
             ok = entry.second.active->flush_storage() && ok;
     }
     return ok ? VISE_OK : VISE_ERR_INTERNAL;
+}
+
+// ReVISE: VISE Menu's "Show Script Windows" (port/vise_menu_overlay_pengvin.cpp passes it on every frame).
+extern "C" void vise_luau_set_script_windows(bool shown) noexcept
+{
+    g_script_windows.store(shown, std::memory_order_release);
 }
 
 extern "C" VISE_PLUGIN_EXPORT int32_t VISE_CALL vise_luau_has_ui_handlers(int32_t overlay_open) noexcept

@@ -21127,6 +21127,17 @@ MenuPage Trainer::build_settings_page() {
             maybe_auto_save_profile();
         }));
 
+    p.rows.push_back(make_toggle("Show Script Windows",
+        "Shows the extra windows that some scripts open together with this menu. Turn it on if a script has a window but no page under Extensions & Custom Menus.",
+        cfg.script_windows,
+        [this](bool v) {
+            auto s = menu_settings();
+            s.script_windows = v;
+            set_menu_settings(s);
+            maybe_auto_save_profile();
+            notify(v ? "Script windows ON" : "Script windows OFF");
+        }));
+
     p.rows.push_back(make_section("PAUSE MENU"));
 
     p.rows.push_back(make_toggle("Pause Menu: Quit Game",

@@ -36,6 +36,9 @@ parts of a game file (#607, #649) and rules for native settings rows (`ba1bafeb`
 
 ViceHook is level with 0.38: all functions of its list are there.
 
+Different from VISE on purpose: the windows scripts open together with the menu are hidden until the player turns on Show Script
+Windows in the menu's settings page. A package's own module found by a plain `require` is watched as a file of that package.
+
 The first commit of this repository is that code, unchanged. `git diff <first commit> -- vise` shows all we changed.
 
 ## Taking in a new VISE version

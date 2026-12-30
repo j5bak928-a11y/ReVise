@@ -23,6 +23,8 @@
 
 // port/pengvin_vise.cpp: one bit of PengVIn's want-text switch.
 extern "C" void pengvin_vise_set_want_text(uint32_t owner_bit, bool want) noexcept;
+// luau/src/plugin.cpp: whether the windows scripts open with the menu are drawn.
+extern "C" void vise_luau_set_script_windows(bool shown) noexcept;
 
 namespace vise_menu {
 namespace {
@@ -451,6 +453,7 @@ void OverlayPengvin::render(const pengvin_overlay& surface)
     last = now;
 
     const MenuSettings cfg = ui_->settings();
+    vise_luau_set_script_windows(cfg.script_windows);
     const bool fg = platform::game_foreground();
 
     GamepadSnapshot pad_snap{};
