@@ -23,7 +23,9 @@ finds WingVIn and puts ReVISE in the right place. The steps by hand are there to
 Most mods made for VISE should work, but not every one is tested.
 
 To add a mod, drop its ZIP, .7z, folder or file on `Add mod to ReVISE.bat`, or start that file and drop mods on its window. It
-picks the right folder, shows what it will add, and keeps your settings and the files it replaces. By hand:
+picks the right folder, shows what it will add, and keeps your settings and the files it replaces. For Leonida Outfitters,
+it asks first and then guides you through the mod's own `Install.bat` (copying the `ViceHook.dll` path to your clipboard);
+for all other mods it starts nothing from the mod. By hand:
 
 | Mod | What it needs |
 |---|---|

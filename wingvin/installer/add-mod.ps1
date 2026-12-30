@@ -1,5 +1,6 @@
 # Puts mods (ZIP, .7z, folder or file) in the folder where ReVISE loads them. Started by "Add mod to ReVISE.bat"; mods can be
-# dropped on that file or on its window. It needs no administrator, downloads nothing and starts nothing of the mod.
+# dropped on that file or on its window. It needs no administrator, downloads nothing and starts nothing of any mod, except
+# Leonida Outfitters' own Install.bat after asking the player.
 #   -Folder <WingVIn folder> -Quiet -Items <paths>   add without questions
 #   -Plan                                            only say what it would do
 param([string]$Folder, [string[]]$Items, [switch]$Quiet, [switch]$Plan)
@@ -64,7 +65,124 @@ function Get-LibraryKind([IO.FileInfo]$file) {
     return 'early'
 }
 
-function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string] } }
+function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Outfitters = $null } }
+
+function Get-ReVISEVersion([string]$mods) {
+    $file = Join-Path $mods 'vise\mod.toml'
+    if (Test-Path -LiteralPath $file -PathType Leaf) {
+        return [regex]::Match([IO.File]::ReadAllText($file), '(?m)^\s*version\s*=\s*"(\d+\.\d+\.\d+)').Groups[1].Value
+    }
+}
+
+function Get-FreeBytes([string]$path) {
+    try {
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($path))
+        if ($root -match '^[A-Za-z]:\\') { return ([IO.DriveInfo]::new($root)).AvailableFreeSpace }
+    } catch {}
+    return [int64]::MaxValue
+}
+
+function Test-OutfittersRoot([string]$dir) {
+    return (Test-Path -LiteralPath (Join-Path $dir 'Install.bat') -PathType Leaf) -and
+           (Test-Path -LiteralPath (Join-Path $dir 'setup\easy.py') -PathType Leaf) -and
+           (Test-Path -LiteralPath (Join-Path $dir 'mods\WardrobeStudio.asi') -PathType Leaf)
+}
+
+function Find-Outfitters([string]$dir) {
+    if (Test-OutfittersRoot $dir) { return $dir }
+    $subs = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue)
+    $files = @(Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue)
+    if ($subs.Count -eq 1 -and $files.Count -eq 0 -and (Test-OutfittersRoot $subs[0].FullName)) { return $subs[0].FullName }
+    return $null
+}
+
+function Set-ClipboardText([string]$text) {
+    try { [System.Windows.Forms.Clipboard]::SetText($text) } catch {}
+}
+
+function Test-NativeQuitOn([string]$mods, [string]$data) {
+    $state = Join-Path $mods '.pengvin\state.toml'
+    if ((Test-Path -LiteralPath $state -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $mods 'native-quit') -PathType Container)) {
+        $text = [IO.File]::ReadAllText($state)
+        $section = [regex]::Match($text, '(?ms)^\[enabled\][ \t]*\r?\n(.*?)(?=^\[|\z)')
+        if ($section.Success -and $section.Groups[1].Value -match '(?m)^[ \t]*"?native-quit"?[ \t]*=[ \t]*true\b') { return $true }
+    }
+    foreach ($place in "$data\user-plugins", "$data\early", "$mods\vise\windows") {
+        if (-not (Test-Path -LiteralPath $place)) { continue }
+        if (Get-ChildItem -LiteralPath $place -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match '^NativeQuit$' -and $_.Extension -in '.asi', '.dll' }) { return $true }
+    }
+    return $false
+}
+
+function Get-OutfittersMissing([string]$mods, [string]$data) {
+    $win = Join-Path $mods 'vise\windows'
+    $missing = New-Object System.Collections.Generic.List[string]
+    if (-not ((Test-Path -LiteralPath "$win\WardrobeStudio.asi" -PathType Leaf) -or (Test-Path -LiteralPath "$data\user-plugins\WardrobeStudio.asi" -PathType Leaf))) {
+        $missing.Add('WardrobeStudio.asi')
+    }
+    if (-not ((Test-Path -LiteralPath "$win\WardrobeStudioArchives.dll" -PathType Leaf) -or (Test-Path -LiteralPath "$data\early\WardrobeStudioArchives.dll" -PathType Leaf))) {
+        $missing.Add('WardrobeStudioArchives.dll')
+    }
+    $hasRpf = $false
+    foreach ($rpf in "$win\rpf", "$data\early\rpf") {
+        if ((Test-Path -LiteralPath $rpf -PathType Container) -and @(Get-ChildItem -LiteralPath $rpf -File -Recurse -ErrorAction SilentlyContinue).Count -gt 0) {
+            $hasRpf = $true; break
+        }
+    }
+    if (-not $hasRpf) { $missing.Add('rpf folder with files') }
+    return $missing.ToArray()
+}
+
+function Add-Outfitters($work, [string]$dir, [bool]$fromArchive, [string]$folderName, [string]$mods) {
+    $ver = Get-ReVISEVersion $mods
+    if (-not $ver -or ([version]$ver -lt [version]'0.2.5')) {
+        $have = if ($ver) { " (you have $ver)" } else { '' }
+        $work.Notes.Add("Leonida Outfitters: needs ReVISE 0.2.5 or newer$have. Update ReVISE first.")
+        return
+    }
+    $viceHook = Join-Path $mods 'vise\windows\ViceHook.dll'
+    if (-not (Test-Path -LiteralPath $viceHook -PathType Leaf)) {
+        $work.Notes.Add('Leonida Outfitters: mods\vise\windows\ViceHook.dll is missing. Run "Install ReVISE.bat" first.')
+        return
+    }
+    $need = [int64](3.5 * 1GB)
+    $free = Get-FreeBytes $mods
+    if ($free -lt $need) {
+        $haveGB = '{0:0.1}' -f ($free / 1GB)
+        $work.Notes.Add("Leonida Outfitters: needs at least 3.5 GB free disk space (only $haveGB GB free).")
+        return
+    }
+    $work.Outfitters = [pscustomobject]@{ Source = $dir; FromArchive = $fromArchive; FolderName = $folderName }
+    $work.Mods.Add("Leonida Outfitters  (runs the mod's own installer)")
+}
+
+function Install-Outfitters($ows, [string]$mods) {
+    $data = Join-Path $mods '.pengvin\data\vise'
+    $viceHook = Join-Path $mods 'vise\windows\ViceHook.dll'
+    $runDir = $ows.Source
+    $keptDir = $null
+    if ($ows.FromArchive) {
+        $safeName = ($ows.FolderName -replace '[^A-Za-z0-9._ -]', '_').Trim()
+        if (-not $safeName) { $safeName = 'leonida-outfitters' }
+        $keptDir = Join-Path $data "installers\$safeName"
+        if (Test-Path -LiteralPath $keptDir) { Remove-Item -LiteralPath $keptDir -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $keptDir | Out-Null
+        Get-ChildItem -LiteralPath $ows.Source -Force | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $keptDir -Recurse -Force }
+        $runDir = $keptDir
+    }
+    Set-ClipboardText $viceHook
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $env:ComSpec
+    $psi.Arguments = '/c Install.bat'
+    $psi.WorkingDirectory = $runDir
+    $psi.UseShellExecute = (-not $Quiet)
+    if ($Quiet) { $psi.CreateNoWindow = $true }
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    $missing = @(Get-OutfittersMissing $mods $data)
+    $clash = Test-NativeQuitOn $mods $data
+    return [pscustomobject]@{ Missing = $missing; NativeQuit = $clash; KeptDir = $keptDir; ViceHook = $viceHook }
+}
 
 function Add-Tree($work, [string]$from, [string]$to) {
     $base = $from.TrimEnd('\').Length + 1
@@ -226,22 +344,29 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
     $n = 0
     foreach ($path in $paths) {
         if (-not (Test-Path -LiteralPath $path)) { $work.Notes.Add("${path}: not found."); continue }
-        $before = $work.Files.Count + $work.Notes.Count
+        $before = $work.Files.Count + $work.Mods.Count + $work.Notes.Count
         $item = Get-Item -LiteralPath $path -Force
-        if ($item.PSIsContainer) { Add-Folder $work $item.FullName $mods $data }
-        elseif ($item.Extension -eq '.zip') {
+        if ($item.PSIsContainer) {
+            $ows = Find-Outfitters $item.FullName
+            if ($ows) { Add-Outfitters $work $ows $false $item.Name $mods }
+            else { Add-Folder $work $item.FullName $mods $data }
+        } elseif ($item.Extension -eq '.zip') {
             # The folder keeps the name of the ZIP: a mod without a name of its own gets it.
             $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
             try { [IO.Compression.ZipFile]::ExtractToDirectory($item.FullName, $to) } catch { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
-            Add-Folder $work $to $mods $data
+            $ows = Find-Outfitters $to
+            if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
+            else { Add-Folder $work $to $mods $data }
         } elseif ($item.Extension -eq '.7z') {
             $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
             $res = Expand-7z $item.FullName $to
             if ($res -eq 'unsafe') { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
             if ($res -ne 'ok') { $work.Notes.Add("$($item.Name): cannot be unpacked here. Turn it into a ZIP and try again."); continue }
-            Add-Folder $work $to $mods $data
+            $ows = Find-Outfitters $to
+            if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
+            else { Add-Folder $work $to $mods $data }
         } else { Add-File $work $item $mods $data }
-        if ($before -eq $work.Files.Count + $work.Notes.Count) { $work.Notes.Add("$($item.Name): no mod for ReVISE found in it.") }
+        if ($before -eq $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { $work.Notes.Add("$($item.Name): no mod for ReVISE found in it.") }
     }
     $root = [IO.Path]::GetFullPath($mods).TrimEnd('\') + '\'
     foreach ($file in $work.Files) { if (-not [IO.Path]::GetFullPath($file.To).StartsWith($root, 'OrdinalIgnoreCase')) { throw "$($file.To) is not in WingVIn's mods folder." } }
@@ -289,11 +414,22 @@ function Add-Mods([string[]]$paths, [string]$root) {
     $open = Open-Plan $paths $root
     try {
         $work = $open.Work
-        if ($Plan) { $work.Files | ForEach-Object { $_.To.Substring($open.Mods.Length + 1) } }
+        if ($Plan) {
+            $work.Files | ForEach-Object { $_.To.Substring($open.Mods.Length + 1) }
+            if ($work.Outfitters) { "OUTFITTERS $($work.Outfitters.Source)" }
+        }
         if (-not $Plan -and $work.Mods.Count) {
             if (@(Get-RunningFolder) -contains $root) { throw 'WingVIn is open. Close it first.' }
-            $more = Copy-Work $work $open.Mods
+            $more = if ($work.Files.Count -or $work.Enable.Count) { Copy-Work $work $open.Mods } else { '' }
+            $owsResult = if ($work.Outfitters) { Install-Outfitters $work.Outfitters $open.Mods } else { $null }
             $work.Mods | ForEach-Object { "ADDED $_" }
+            if ($owsResult) {
+                if ($owsResult.Missing.Count) { "MISSING $($owsResult.Missing -join ', ')" }
+                else { 'OUTFITTERS OK' }
+                "CLIPBOARD $($owsResult.ViceHook)"
+                if ($owsResult.NativeQuit) { 'WARNING Native Quit is on and clashes with Leonida Outfitters.' }
+                if ($owsResult.KeptDir) { "KEPT $($owsResult.KeptDir)" }
+            }
             if ($more) { $more }
         }
         $work.Notes | Select-Object -Unique | ForEach-Object { "NOTE $_" }

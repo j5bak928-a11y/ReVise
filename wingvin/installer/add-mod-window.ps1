@@ -99,7 +99,11 @@ function Show-Plan([string[]]$paths) {
     foreach ($note in $work.Notes | Select-Object -Unique) { Add-Row 'Not added' $note '#FFC45F' }
     if (-not $work.Mods.Count) { $u.Head.Text = 'Nothing to add'; Show-Page 'done'; return }
     $u.Head.Text = if ($work.Mods.Count -eq 1) { 'Add this mod?' } else { "Add these $($work.Mods.Count) mods?" }
-    $u.Foot.Text = 'Mods can do anything on your PC that you can do. Only add mods from people you trust.'
+    $u.Foot.Text = if ($work.Outfitters) {
+        "This will start Leonida Outfitters' own Install.bat after asking you. For all other mods, ReVISE starts nothing."
+    } else {
+        'Mods can do anything on your PC that you can do. Only add mods from people you trust.'
+    }
     Show-Page 'review'
 }
 
@@ -109,10 +113,39 @@ function Start-Adding {
         $u.Head.Text = 'WingVIn is open'; $u.Foot.Text = 'Save your game, close WingVIn, then press Try again.'
         $u.Retry = $true; Show-Page 'review'; return
     }
-    $u.Head.Text = 'Adding...'; $u.Foot.Text = ''; Show-Page 'busy'; Update-Window
-    try { $more = Copy-Work $script:open.Work $script:open.Mods } catch { Show-Failure $_.Exception.Message; return }
+    $work = $script:open.Work
+    if ($work.Outfitters) {
+        $viceHook = Join-Path $script:open.Mods 'vise\windows\ViceHook.dll'
+        Set-ClipboardText $viceHook
+        $ask = "Leonida Outfitters builds its clothes from your own game files, so ReVISE will start the mod's own Install.bat.`n(Only for Leonida Outfitters; ReVISE never starts installers from other mods.)`n`nWhen the installer asks where to install:`n1. Choose `"Somewhere else, or another program`"`n2. Press Ctrl+V, then Enter`n`nThis path is now on your clipboard:`n$viceHook`n`nStart Leonida Outfitters' installer now?"
+        if ((Show-Text $ask 'YesNo' 'Question') -ne 'Yes') { return }
+    }
+    $u.Head.Text = if ($work.Outfitters) { 'Running Leonida Outfitters installer...' } else { 'Adding...' }
+    $u.Foot.Text = ''; Show-Page 'busy'; Update-Window
+    $more = ''; $owsResult = $null
+    try {
+        if ($work.Files.Count -or $work.Enable.Count) { $more = Copy-Work $work $script:open.Mods }
+        if ($work.Outfitters) { $owsResult = Install-Outfitters $work.Outfitters $script:open.Mods }
+    } catch { Show-Failure $_.Exception.Message; return }
     Close-Plan $script:open; $script:open = $null
-    $u.Head.Text = 'Added. Start WingVIn to play.'; $u.Foot.Text = $more
+    $foot = New-Object System.Collections.Generic.List[string]
+    if ($more) { $foot.Add($more) }
+    if ($owsResult) {
+        if ($owsResult.Missing.Count) {
+            $u.Head.Text = 'Leonida Outfitters is not complete'
+            Add-Row 'Missing files' ("Not found after Install.bat: $($owsResult.Missing -join ', ').") '#FFC45F'
+        } else {
+            $u.Head.Text = 'Added. Start WingVIn to play.'
+            Add-Row 'Leonida Outfitters' 'WardrobeStudio.asi, WardrobeStudioArchives.dll and rpf are in place.' '#6BFF9E'
+        }
+        if ($owsResult.NativeQuit) {
+            Add-Row 'Clash with Native Quit' 'Native Quit is on and clashes with Leonida Outfitters (A on Wardrobe Studio opens Native Quit). Turn Native Quit off.' '#FFC45F'
+        }
+        if ($owsResult.KeptDir) { $foot.Add("Installer folder kept for uninstalling later: $($owsResult.KeptDir)") }
+    } else {
+        $u.Head.Text = 'Added. Start WingVIn to play.'
+    }
+    $u.Foot.Text = ($foot -join "`n")
     Show-Page 'done'
 }
 

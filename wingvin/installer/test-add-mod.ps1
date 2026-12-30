@@ -46,6 +46,25 @@ try {
     Check 'an old .dll with its .ini' ((Test-Path -LiteralPath "$data\early\old.dll") -and (Text "$data\early\old.ini") -eq 'x')
     Remove-Item -LiteralPath "$data\early\old.dll"; New-Item -ItemType Directory "$mods\other\early" | Out-Null; Copy-Item -LiteralPath "$in\old.dll" "$mods\other\early\"
     Check 'the same mod twice' ((Add "$in\old.dll") -match 'already there' -and -not (Test-Path -LiteralPath "$data\early\old.dll"))
+    # Leonida Outfitters: requires ReVISE >= 0.2.5, keeps unpacked ZIP, sets clipboard, runs Install.bat, checks files and Native Quit clash.
+    Put "$in\ows\setup\easy.py" '# fake'; Put "$in\ows\mods\WardrobeStudio.asi" 'fake'
+    Put "$in\ows\Install.bat" "@echo off`r`nexit /b 0`r`n"
+    Put "$mods\vise\mod.toml" "version = `"0.2.4`"`n"; Put "$mods\vise\windows\ViceHook.dll" 'vh'
+    Check 'Outfitters blocked on ReVISE 0.2.4' ((Add "$in\ows") -match '0\.2\.5 or newer')
+    Put "$mods\vise\mod.toml" "version = `"0.2.5`"`n"
+    Check 'Outfitters reports missing files' ((Add "$in\ows") -match 'MISSING.*WardrobeStudio\.asi.*WardrobeStudioArchives\.dll.*rpf')
+    $win = "$mods\vise\windows"
+    Put "$in\ows\Install.bat" "@echo off`r`nif not exist `"$win\rpf`" mkdir `"$win\rpf`"`r`necho a>`"$win\WardrobeStudio.asi`"`r`necho b>`"$win\WardrobeStudioArchives.dll`"`r`necho c>`"$win\rpf\common.rpf`"`r`n"
+    [IO.Compression.ZipFile]::CreateFromDirectory("$in\ows", "$in\leonida-outfitters-2.3.3.zip")
+    Put "$mods\native-quit\mod.toml" "id = `"native-quit`"`n"; Put "$mods\.pengvin\state.toml" "[enabled]`nnative-quit = true`n"
+    Add-Type -AssemblyName System.Windows.Forms
+    $owsOut = Add "$in\leonida-outfitters-2.3.3.zip"
+    Check 'Outfitters ZIP runs Install.bat and verifies files' ($owsOut -match 'OUTFITTERS OK' -and (Test-Path -LiteralPath "$win\rpf\common.rpf"))
+    Check 'Outfitters ZIP keeps its folder for uninstall' (Test-Path -LiteralPath "$data\installers\leonida-outfitters-2.3.3\Install.bat")
+    $clipOk = $owsOut -match ('CLIPBOARD ' + [regex]::Escape("$win\ViceHook.dll"))
+    try { if ([System.Windows.Forms.Clipboard]::ContainsText()) { $clipOk = $clipOk -and ([System.Windows.Forms.Clipboard]::GetText() -eq "$win\ViceHook.dll") } } catch {}
+    Check 'Outfitters prepares ViceHook.dll path for clipboard' $clipOk
+    Check 'Outfitters warns when Native Quit is on' ($owsOut -match 'WARNING Native Quit')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'
