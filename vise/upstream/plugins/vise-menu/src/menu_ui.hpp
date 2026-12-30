@@ -173,6 +173,8 @@ struct MenuSettings {
     // ReVISE: the windows scripts open together with the menu (vise.ui.window in vise.ui.on_menu). Off by default:
     // they open behind the menu, and most of these scripts have a page of their own in it.
     bool script_windows = false;
+    // ReVISE: "Remove Trackers on Spawn", on by default and kept. Only for vehicles the menu spawns.
+    bool spawn_without_tracker = true;
     // Opt-in local Windows Named Pipe (\\.\pipe\VISE-Menu-Control) for Stream Deck / macro pads.
     // Strictly disabled by default; local current-user DACL only, zero network/TCP sockets.
     bool control_pipe_enabled = false;

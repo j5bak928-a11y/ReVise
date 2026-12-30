@@ -177,7 +177,7 @@ void Trainer::spawn_garage_copy(GarageVehicle saved, bool beside) {
     bool strip_trackers = !tracked;
     {
         std::lock_guard lock(state_mutex_);
-        strip_trackers |= vehicle_.remove_trackers_on_spawn;
+        strip_trackers |= settings_.spawn_without_tracker;
     }
     if (strip_trackers) std::erase_if(saved.mods, scarlett::is_tracker_mod_hash);
     if (saved.factory_preset) {

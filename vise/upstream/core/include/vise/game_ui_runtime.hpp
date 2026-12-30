@@ -413,6 +413,8 @@ struct GameUiRuntime {
     GameUiGame game{};
     NativeRegistry* natives = nullptr;
     std::string scripts_dir;
+    // ReVISE: the scripts folder beside the vise_core.dll that plugins find; pictures may be there as in scripts_dir.
+    std::string companion_scripts_dir;
     // Runner `packages/` root. Picture paths may name
     // `<packages_dir>/<package id>/assets/...` in addition to scripts_dir.
     std::string packages_dir;

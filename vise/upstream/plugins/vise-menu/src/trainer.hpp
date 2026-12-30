@@ -875,7 +875,6 @@ private:
     struct VehicleState {
         bool spawn_inside = true;
         bool unlock_on_spawn = true;
-        bool remove_trackers_on_spawn = false;
         bool delete_previous_spawn = true;
         bool spawn_upgraded = false;
         bool spawn_godmode = false;

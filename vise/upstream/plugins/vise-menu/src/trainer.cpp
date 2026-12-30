@@ -7013,7 +7013,7 @@ void Trainer::advance_vehicle_spawn(vise::NativeHandle ped, double dt) {
             if (!wait_for_modkit) {
                 std::lock_guard<std::mutex> lk(state_mutex_);
                 const bool want_seat = pending_spawn_.addon_seat.value_or(vehicle_.spawn_inside);
-                wait_for_modkit = want_seat && vehicle_.remove_trackers_on_spawn;
+                wait_for_modkit = want_seat && settings_.spawn_without_tracker;
             }
             if (wait_for_modkit) {
                 pending_spawn_.result_vehicle = found;
@@ -7088,7 +7088,7 @@ void Trainer::advance_vehicle_spawn(vise::NativeHandle ped, double dt) {
             std::lock_guard<std::mutex> lk(state_mutex_);
             spawn_inside = pending_spawn_.addon_seat.value_or(vehicle_.spawn_inside);
             unlock_spawn = vehicle_.unlock_on_spawn;
-            remove_trackers = vehicle_.remove_trackers_on_spawn;
+            remove_trackers = settings_.spawn_without_tracker;
             delete_prev = !pending_spawn_.addon_seat.has_value() && vehicle_.delete_previous_spawn;
             spawn_upgraded = vehicle_.spawn_upgraded;
             spawn_god = vehicle_.spawn_godmode;
@@ -16547,8 +16547,13 @@ MenuPage Trainer::build_vehicle_spawn_opts_page() {
     p.rows.push_back(make_toggle(
         "Remove Trackers on Spawn",
         "Automatically strips anti-theft trackers and clears stolen/alarm state on spawned vehicles.",
-        vst.remove_trackers_on_spawn,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); vehicle_.remove_trackers_on_spawn = v; }));
+        menu_settings().spawn_without_tracker,
+        [this](bool v) {
+            auto s = menu_settings();
+            s.spawn_without_tracker = v;
+            set_menu_settings(s);
+            maybe_auto_save_profile();
+        }));
 
     p.rows.push_back(make_toggle("Spawn Godmode", "Makes newly spawned vehicles invincible with bulletproof tyres.",
         vst.spawn_godmode, [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); vehicle_.spawn_godmode = v; }));

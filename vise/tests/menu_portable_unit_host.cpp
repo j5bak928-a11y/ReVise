@@ -55,6 +55,11 @@ extern "C" int vise_menu_settings_and_slots_tests()
     store.set_data(data);
     check(vise_menu::MenuSettingsStore::parse_json(store.serialize_json(), back) && back.ui.script_windows,
           "script windows that were turned on stay on");
+    check(vise_menu::MenuSettings{}.spawn_without_tracker && back.ui.spawn_without_tracker, "spawned cars have no tracker at first");
+    data.ui.spawn_without_tracker = false;
+    store.set_data(data);
+    check(vise_menu::MenuSettingsStore::parse_json(store.serialize_json(), back) && !back.ui.spawn_without_tracker,
+          "the tracker switch that was turned off stays off");
     vise_menu::MenuProfileData old;
     std::string older = store.serialize_json();
     for (const char* key : {"\"never_drown\"", "\"no_restricted_areas\""}) {

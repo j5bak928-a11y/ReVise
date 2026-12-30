@@ -1384,9 +1384,11 @@ bool valid_picture_path(
 
         // Flat behavior first: relative or scripts-root-absolute paths,
         // resolved and contained exactly as before packages existed.
-        if (!runtime.scripts_dir.empty()) {
+        for (const std::string* scripts : {&runtime.scripts_dir, &runtime.companion_scripts_dir}) {
+            if (accepted || scripts->empty())
+                continue;
             const std::filesystem::path base =
-                std::filesystem::weakly_canonical(to_path(runtime.scripts_dir));
+                std::filesystem::weakly_canonical(to_path(*scripts));
             std::filesystem::path script_candidate = to_path(text);
             if (script_candidate.is_relative())
                 script_candidate = base / script_candidate;

@@ -22,6 +22,10 @@
 #include "pengvin_host.hpp"
 #include "title_code.hpp"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 extern "C" const void* pengvin_vise_trampoline_for(const void* site) noexcept;
 extern "C" bool pengvin_vise_read_code(const void* site, uint8_t* out, size_t len) noexcept;
 
@@ -196,9 +200,77 @@ EntryHookResult refusal_cause(void* site, std::span<const uint8_t> expected, con
                   "be moved, or there is no free memory near it");
 }
 
+#ifdef _WIN32
+// The function of vise_core.dll that leads to `target` (wingvin/src/companion_entries.S), or `target` without that file.
+// Plugins made for Windows ask whether a hook they find is VISE's: whether it leads into vise_core.dll.
+void* companion_entry(void* target) noexcept
+{
+    using Entry = void* (*)(void*);
+    const HMODULE core = GetModuleHandleW(L"vise_core.dll");
+    const auto entry = core ? reinterpret_cast<Entry>(reinterpret_cast<void*>(GetProcAddress(core, "vise_companion_entry")))
+                            : nullptr;
+    void* const at = entry ? entry(target) : nullptr;
+    return at ? at : target;
+}
+
+struct WindowsShape {
+    std::array<uint8_t, 16> host{}; // what PengVIn wrote at the site
+    std::array<uint8_t, 16> ours{};
+};
+std::mutex g_shapes_mutex;
+std::unordered_map<uintptr_t, WindowsShape> g_shapes; // by site
+#endif
+
 } // namespace
 
 extern "C" {
+
+#ifdef _WIN32
+// Gives a hook of pengvin_vise_install_detour the bytes VISE's hooks have on Windows: a jump of five bytes, the rest as
+// `original`, to a jump into vise_core.dll. From there it goes on to PengVIn's chain, so that other mods' links on
+// the same function still run.
+bool pengvin_vise_windows_shape(void* site, const uint8_t (&original)[16]) noexcept
+{
+    const pengvin_host_api_t* const host = PENGVIN_VISE_HOST_WITH(code);
+    if (!host || !host->code.near_alloc || !host->code.near_protect || !host->code.patch_paused)
+        return false;
+    const auto at = reinterpret_cast<uintptr_t>(site);
+    WindowsShape shape;
+    if (!pengvin_vise_read_code(site, shape.host.data(), shape.host.size()) || shape.host[0] != 0xE9u)
+        return false;
+    int32_t hop = 0;
+    std::memcpy(&hop, shape.host.data() + 1, sizeof(hop));
+    void* const chain = reinterpret_cast<void*>(at + 5u + static_cast<intptr_t>(hop));
+    void* const entry = companion_entry(chain);
+    if (entry == chain)
+        return false;
+    const uintptr_t stub = host->code.near_alloc(host->code.ctx, 4096u, PAGE_READWRITE);
+    if (stub == 0u)
+        return false;
+    const std::array<uint8_t, 6> jump{0xFFu, 0x25u, 0u, 0u, 0u, 0u};
+    std::memcpy(reinterpret_cast<void*>(stub), jump.data(), jump.size());
+    std::memcpy(reinterpret_cast<void*>(stub + jump.size()), &entry, sizeof(entry));
+    std::memcpy(shape.ours.data(), original, shape.ours.size());
+    shape.ours[0] = 0xE9u;
+    hop = static_cast<int32_t>(static_cast<intptr_t>(stub) - static_cast<intptr_t>(at + 5u));
+    std::memcpy(shape.ours.data() + 1, &hop, sizeof(hop));
+    pengvin_code_patch_t patch{};
+    patch.size = sizeof(patch);
+    patch.len = static_cast<uint32_t>(shape.ours.size());
+    patch.addr = at;
+    patch.expected = shape.host.data();
+    patch.bytes = shape.ours.data();
+    if (!host->code.near_protect(host->code.ctx, stub, 4096u, PAGE_EXECUTE_READ) ||
+        host->code.patch_paused(host->code.ctx, &patch, 1u, 50u) != PENGVIN_CODE_OK) {
+        if (host->code.near_free)
+            (void)host->code.near_free(host->code.ctx, stub);
+        return false;
+    }
+    std::scoped_lock lock(g_shapes_mutex);
+    g_shapes[at] = shape;
+    return true;
+}
+#endif
 
 bool pengvin_vise_title_code(const void* site, uint8_t* out, size_t len) noexcept
 {
@@ -213,6 +285,9 @@ bool pengvin_vise_install_detour(void* site, const uint8_t* expected, size_t exp
                                  void** out_trampoline) noexcept
 {
     const uintptr_t addr = reinterpret_cast<uintptr_t>(site);
+#ifdef _WIN32
+    detour = companion_entry(detour);
+#endif
     uintptr_t tramp = 0;
     uintptr_t* const dest = out_trampoline ? reinterpret_cast<uintptr_t*>(out_trampoline) : &tramp;
     if (const pengvin_host_api_t* host = PENGVIN_VISE_HOST_WITH(detours)) {
@@ -244,6 +319,22 @@ bool pengvin_vise_install_detour(void* site, const uint8_t* expected, size_t exp
 bool pengvin_vise_remove_detour(void* site) noexcept
 {
     const uintptr_t addr = reinterpret_cast<uintptr_t>(site);
+#ifdef _WIN32
+    if (const pengvin_host_api_t* host = PENGVIN_VISE_HOST_WITH(code)) {
+        std::scoped_lock lock(g_shapes_mutex);
+        if (const auto shape = g_shapes.find(addr); shape != g_shapes.end()) {
+            pengvin_code_patch_t patch{};
+            patch.size = sizeof(patch);
+            patch.len = static_cast<uint32_t>(shape->second.host.size());
+            patch.addr = addr;
+            patch.expected = shape->second.ours.data();
+            patch.bytes = shape->second.host.data();
+            // A plugin's own jump on top of it stays; the host then refuses below, as it did before.
+            (void)host->code.patch_paused(host->code.ctx, &patch, 1u, 50u);
+            g_shapes.erase(shape);
+        }
+    }
+#endif
     if (const pengvin_host_api_t* host = PENGVIN_VISE_HOST_WITH(detours)) {
         std::scoped_lock lock(g_links_mutex);
         const auto found = g_site_links.find(addr);

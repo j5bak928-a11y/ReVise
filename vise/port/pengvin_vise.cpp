@@ -2206,6 +2206,9 @@ void remove_site_detour(void* site) noexcept;
 extern "C" bool pengvin_vise_install_detour(void* site, const uint8_t* expected, size_t expected_len,
                                             void* detour, void** out_trampoline) noexcept;
 extern "C" bool pengvin_vise_remove_detour(void* site) noexcept;
+#ifdef _WIN32
+extern "C" bool pengvin_vise_windows_shape(void* site, const uint8_t (&original)[16]) noexcept;
+#endif
 extern "C" const char* pengvin_vise_last_detour_refusal() noexcept;
 
 // Why this thread's last install_site_detour was refused. A host with detour chains says why; the older
@@ -2253,6 +2256,8 @@ void remove_page_hooks_since(size_t start) noexcept
         }
     }
 }
+
+std::filesystem::path companion_scripts_dir();
 
 void init_game_ui_runtime(uint64_t base, uint32_t image_size, const char* scripts_dir) noexcept
 {
@@ -2320,6 +2325,8 @@ void init_game_ui_runtime(uint64_t base, uint32_t image_size, const char* script
         &has_valid_title_thread, &has_valid_title_script, &log_game_ui_message, nullptr,
         hud_verified, hud_missing, g_core_config.min_log_level,
         g_host ? g_host->title_timestamp : 0u);
+    const std::u8string companion_u8 = companion_scripts_dir().u8string();
+    g_game_ui->companion_scripts_dir.assign(companion_u8.begin(), companion_u8.end());
 
     // 3. Text lookup + Alert button hooks (needed by phone labels, pages, contacts).
     bool text_hook_ok = false;
@@ -2615,6 +2622,13 @@ void init_game_ui_runtime(uint64_t base, uint32_t image_size, const char* script
             g_game_ui_hooks.push_back(at(0x591110u));
             g_game_ui_hooks.push_back(at(0x22BEE30u));
             log_msg(VISE_LOG_INFO, "game ui: pause menu hooks installed");
+#ifdef _WIN32
+            uint8_t route_bytes[16];
+            std::copy(route_prologue.begin(), route_prologue.end(), route_bytes);
+            // Plugins with a pause menu page of their own share this one with VISE, if they know it as VISE's.
+            if (!pengvin_vise_windows_shape(at(0x22BEE30u), route_bytes))
+                log_msg(VISE_LOG_WARN, "game ui: plugins may not know the pause menu hook as VISE's");
+#endif
         } else {
             if (!p1) {
                 g_pause_hook_failure_reason =
@@ -3521,8 +3535,17 @@ void VISE_CALL luau_draw_line(void* ctx, float x1, float y1, float x2, float y2,
         s->line(s->ctx, x1, y1, x2, y2, r, g, b, a, thickness);
 }
 
+// Plugins made for Windows look for VISE's scripts folder beside the vise_core.dll they find and put their pictures and
+// fonts in it. That file is in <mod_dir>/windows here. Empty without it.
+std::filesystem::path companion_scripts_dir()
+{
+    if (g_mod_dir.empty())
+        return {};
+    return std::filesystem::path(std::u8string(g_mod_dir.begin(), g_mod_dir.end())) / "windows" / "scripts";
+}
+
 // The file a script names for draw_image / load_font: the Windows overlay's asset roots (scripts folder, then the
-// packages root), see script_assets.hpp.
+// packages root), see script_assets.hpp. After them the scripts folder that plugins find.
 bool resolve_luau_asset(const char* path, std::filesystem::path& out)
 {
     if (!path || !*path || g_scripts_dir.empty())
@@ -3532,7 +3555,8 @@ bool resolve_luau_asset(const char* path, std::filesystem::path& out)
         if (!vise::core::utf8_to_path(g_scripts_dir, scripts))
             return false;
         return vise::port::resolve_script_asset(
-            scripts, vise::mod_package::packages_root_for_scripts({}, g_scripts_dir), path, out);
+                   scripts, vise::mod_package::packages_root_for_scripts({}, g_scripts_dir), path, out) ||
+               vise::port::resolve_script_asset(companion_scripts_dir(), {}, path, out);
     } catch (...) {
         out.clear();
         return false;
@@ -6884,6 +6908,12 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
         init_extended_prologue_natives(host->title_base, host->title_image_size);
         // Locate and register VISE::_SET_TEXT_LABEL before installing text_lookup detour.
         (void)init_text_labels(host->title_base, host->title_image_size);
+#ifdef _WIN32
+        // Before the first hook: they lead through it (companion_entry in core_platform.cpp).
+        if (!g_mod_dir.empty())
+            (void)dlopen((std::filesystem::path(std::u8string(g_mod_dir.begin(), g_mod_dir.end())) / "windows" /
+                                "vise_core.dll").c_str(), RTLD_NOW);
+#endif
         init_game_ui_runtime(host->title_base, host->title_image_size, scripts_dir);
         // The spawn natives' task-token scans and region caches start over (upstream: on bridge start).
         g_task_bridge.reset(host->title_base, host->title_image_size);
