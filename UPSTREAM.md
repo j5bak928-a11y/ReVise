@@ -16,10 +16,21 @@ Taken from VISE after v1.2.0, each as its own commit:
 | Stutter report names the three slowest plugins | `fabd2e49` |
 | Pictures are freed a little later | #640: `d7e1755b` |
 | Linked script folders, Steam Controller | #558, #589: `a7f195d2`, `87ae080e`, `d402b23a` |
+| Phone: the home screen keeps its focus, a lost app start no longer locks it | #617: `defed974`, `b060c079`, `bd6cf8b3`, `5392723f`, `681ac371` |
+| Vehicle presets with a live preview, more Chinese texts | #617: `42593330`, `3f7750ca`; `c9fd7a17`, `d1d545c1` |
+| Toggles that are on by default at every start | #658: `a7ff858f` |
+| Add-on vehicles bring only their rows of the shared tables | #624: `d0e20ab7` |
+| Game files to patch are read the way the game opens them | #657: `4743694e` |
+| A second pause entry of an older plugin goes in VISE Plugins | #651: `795626dc` |
+| Code sent through the dev bridge stays until a reload | `f264215b` |
 
-Looked at up to `7272d5fc`. Not taken: Windows-only speed-ups (`77b1a6c4`), Arabic, the installer, the manager and fixes for other
-runners. Not taken yet: overrides of parts of a game file (#607) and rules for native settings rows (`ba1bafeb`, `8c7084b0`,
-`bf43775d`, `15f93ae6`).
+Looked at up to `8e2e837e`. Not taken, because the part it changes is not in ReVISE: Arabic, VISE Studio, the installer, the
+manager, `e1b6e036` (stopping threads for a hook: the host does that here), `582cbccb` (the xinput proxy), `63fc79d8`
+(`tequila_native.dll`). `77b1a6c4` (fewer stutters) is not taken either: ReVISE looks for changed scripts in its own way
+(`vise/port/tree_watch.cpp`), and the rest is about Windows gamepads and VISE's own DirectX menu. Not taken yet: overrides of
+parts of a game file (#607, #649) and rules for native settings rows (`ba1bafeb`, `8c7084b0`, `bf43775d`, `15f93ae6`).
+
+ViceHook is level with 0.38: all functions of its list are there.
 
 The first commit of this repository is that code, unchanged. `git diff <first commit> -- vise` shows all we changed.
 
