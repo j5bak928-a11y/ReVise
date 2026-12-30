@@ -213,11 +213,15 @@ function Find-LooseOutfitters([string]$data) {
             if ($found -notcontains $wo.FullName) { $found.Add($wo.FullName) }
         }
     }
-    $earlyDeps = 'libcrypto-3.dll', 'libffi-8.dll', 'libssl-3.dll', 'python3.dll', 'python312.dll', 'sqlite3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'
+    $earlyDeps = 'libcrypto-3.dll', 'libffi-8.dll', 'libssl-3.dll', 'python3.dll', 'python312.dll', 'sqlite3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
+                 'python.exe', 'pythonw.exe', 'python312.zip', 'python312._pth', 'python.cat'
     if (Test-Path -LiteralPath $ea) {
         foreach ($d in $earlyDeps) {
             $p = Join-Path $ea $d
             if ((Test-Path -LiteralPath $p -PathType Leaf) -and ($found -notcontains $p)) { $found.Add($p) }
+        }
+        foreach ($pyd in Get-ChildItem -LiteralPath $ea -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ieq '.pyd' }) {
+            if ($found -notcontains $pyd.FullName) { $found.Add($pyd.FullName) }
         }
         if ((Test-Path -LiteralPath "$ea\WardrobeStudioArchives.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$ea\rpf" -PathType Container)) {
             $found.Add("$ea\rpf")

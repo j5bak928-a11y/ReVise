@@ -106,17 +106,17 @@ try {
     Put "$in\withsetup\Uninstall.bat" 'x'
     $wsOut = Add "$in\withsetup"
     Check 'standalone plugin skips setup folder and Uninstall.bat' ((Test-Path -LiteralPath "$data\user-plugins\WithSetup.asi") -and -not (Test-Path -LiteralPath "$data\user-plugins\setup\insthelper.dll") -and -not (Test-Path -LiteralPath "$data\user-plugins\Uninstall.bat") -and $wsOut -match 'installer folder')
-    # Python/VC runtime DLLs in early are NOT touched when no Outfitters files exist.
-    Put "$data\early\python312.dll" 'py'; Put "$data\early\vcruntime140.dll" 'vc'
+    # Python/VC runtime DLLs and embedded Python files in early are NOT touched when no Outfitters files exist.
+    Put "$data\early\python312.dll" 'py'; Put "$data\early\vcruntime140.dll" 'vc'; Put "$data\early\python.exe" 'exe'; Put "$data\early\_ssl.pyd" 'pyd'
     $noClean = Add "$in\ows"
-    Check 'early runtime DLLs stay untouched when no Outfitters files exist' ($noClean -notmatch 'CLEANED ' -and (Test-Path -LiteralPath "$data\early\python312.dll") -and (Test-Path -LiteralPath "$data\early\vcruntime140.dll"))
+    Check 'early runtime DLLs stay untouched when no Outfitters files exist' ($noClean -notmatch 'CLEANED ' -and (Test-Path -LiteralPath "$data\early\python312.dll") -and (Test-Path -LiteralPath "$data\early\vcruntime140.dll") -and (Test-Path -LiteralPath "$data\early\python.exe") -and (Test-Path -LiteralPath "$data\early\_ssl.pyd"))
     # Old loose Outfitters files (including row/WorldOutfits/ini/state and early python/ssl/vcruntime DLLs) are backed up and moved when Outfitters is present.
     Put "$data\user-plugins\WardrobeStudio.asi" 'old-asi'; Put "$data\user-plugins\UiKit.dll" 'old-ui'
     Put "$data\user-plugins\0-WardrobeStudioRow.asi" 'row'; Put "$data\user-plugins\rows.json" '{}'
     Put "$data\user-plugins\WorldOutfits.asi" 'wo'; Put "$data\user-plugins\WorldOutfits.log" 'wolog'
     Put "$data\user-plugins\WardrobeStudio.ini" 'ini'; Put "$data\user-plugins\WardrobeStudio_room.state" 'st'
     Put "$data\early\WardrobeStudioArchives.dll" 'old-arc'; Put "$data\early\rpf\common.rpf" 'old-rpf'
-    foreach ($dep in 'libcrypto-3.dll', 'libffi-8.dll', 'libssl-3.dll', 'python3.dll', 'sqlite3.dll', 'vcruntime140_1.dll') { Put "$data\early\$dep" 'dep' }
+    foreach ($dep in 'libcrypto-3.dll', 'libffi-8.dll', 'libssl-3.dll', 'python3.dll', 'sqlite3.dll', 'vcruntime140_1.dll', 'pythonw.exe', 'python312.zip', 'python312._pth', 'python.cat') { Put "$data\early\$dep" 'dep' }
     $owsClean = Add "$in\ows"
     $allMoved = -not (Test-Path -LiteralPath "$data\user-plugins\WardrobeStudio.asi") -and
                 -not (Test-Path -LiteralPath "$data\user-plugins\0-WardrobeStudioRow.asi") -and
@@ -130,8 +130,11 @@ try {
                 -not (Test-Path -LiteralPath "$data\early\rpf\common.rpf") -and
                 -not (Test-Path -LiteralPath "$data\early\libcrypto-3.dll") -and
                 -not (Test-Path -LiteralPath "$data\early\python312.dll") -and
-                -not (Test-Path -LiteralPath "$data\early\vcruntime140_1.dll")
-    Check 'old loose Outfitters files moved to backup before Install.bat' ($owsClean -match 'CLEANED ' -and $allMoved -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter 0-WardrobeStudioRow.asi) -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter python312.dll))
+                -not (Test-Path -LiteralPath "$data\early\vcruntime140_1.dll") -and
+                -not (Test-Path -LiteralPath "$data\early\python.exe") -and
+                -not (Test-Path -LiteralPath "$data\early\python312.zip") -and
+                -not (Test-Path -LiteralPath "$data\early\_ssl.pyd")
+    Check 'old loose Outfitters files moved to backup before Install.bat' ($owsClean -match 'CLEANED ' -and $allMoved -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter 0-WardrobeStudioRow.asi) -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter python312.dll) -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter _ssl.pyd))
     # Wrong-folder copy (e.g. EnhancedGore.asi in early) is moved out and settings kept, never leaving two copies.
     Put "$data\early\EnhancedGore.asi" 'old-wrong'; Put "$data\early\EnhancedGore.ini" 'my-settings'
     New-Item -ItemType Directory -Force -Path "$in\egore" | Out-Null
