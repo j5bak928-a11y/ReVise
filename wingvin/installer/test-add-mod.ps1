@@ -111,6 +111,13 @@ try {
     Put "$data\early\WardrobeStudioArchives.dll" 'old-arc'; Put "$data\early\rpf\common.rpf" 'old-rpf'
     $owsClean = Add "$in\ows"
     Check 'old loose Outfitters files moved to backup before Install.bat' ($owsClean -match 'CLEANED ' -and -not (Test-Path -LiteralPath "$data\user-plugins\WardrobeStudio.asi") -and -not (Test-Path -LiteralPath "$data\user-plugins\UiKit.dll") -and -not (Test-Path -LiteralPath "$data\early\WardrobeStudioArchives.dll") -and -not (Test-Path -LiteralPath "$data\early\rpf\common.rpf") -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter WardrobeStudio.asi))
+    # Wrong-folder copy (e.g. EnhancedGore.asi in early) is moved out and settings kept, never leaving two copies.
+    Put "$data\early\EnhancedGore.asi" 'old-wrong'; Put "$data\early\EnhancedGore.ini" 'my-settings'
+    New-Item -ItemType Directory -Force -Path "$in\egore" | Out-Null
+    [IO.File]::WriteAllBytes("$in\egore\EnhancedGore.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    Put "$in\egore\EnhancedGore.ini" 'default-settings'
+    $egOut = Add "$in\egore"
+    Check 'wrong-folder copy moved out, new plugin installed and settings kept' ($egOut -match 'ADDED EnhancedGore\.asi' -and (Test-Path -LiteralPath "$data\user-plugins\EnhancedGore.asi") -and (Text "$data\user-plugins\EnhancedGore.ini") -eq 'my-settings' -and -not (Test-Path -LiteralPath "$data\early\EnhancedGore.asi") -and -not (Test-Path -LiteralPath "$data\early\EnhancedGore.ini") -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter EnhancedGore.asi))
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

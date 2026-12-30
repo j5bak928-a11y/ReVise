@@ -89,7 +89,7 @@ function Get-LibraryKind([IO.FileInfo]$file) {
     return 'early'
 }
 
-function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Skipped = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); Outfitters = $null } }
+function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Relocate = New-Object System.Collections.Generic.List[object]; Skipped = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); Outfitters = $null } }
 
 function Mark-SkippedTree($work, [string]$dir) {
     foreach ($f in Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue) { [void]$work.Skipped.Add($f.FullName) }
@@ -304,11 +304,22 @@ function Add-Library($work, [IO.FileInfo]$file, [string]$kind, [string]$mods, [s
     }
     $target = if ($kind -eq 'plugin') { "$data\user-plugins" } else { "$data\early" }
     $same = Find-Same $mods $data $target $file.BaseName
-    if ($same) { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): already there: $same"); return $null }
+    $movedFrom = $null
+    if ($same) {
+        $sameDir = Split-Path $same -Parent
+        if ($sameDir -eq "$data\early" -or $sameDir -eq "$data\user-plugins") {
+            $work.Relocate.Add([pscustomobject]@{ OldLib = $same; OldDir = $sameDir; Target = $target; Stem = $file.BaseName })
+            $movedFrom = Split-Path $sameDir -Leaf
+        } else {
+            [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): already there: $same"); return $null
+        }
+    }
     # ReVISE starts only .asi files as plugins.
     $name = if ($kind -eq 'plugin') { "$($file.BaseName).asi" } else { $file.Name }
     $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $name })
-    $work.Mods.Add($(if ($kind -eq 'plugin') { "$($file.Name)  (plugin)" } else { "$($file.Name)  (loads before the game, beta)" }))
+    $label = if ($kind -eq 'plugin') { 'plugin' } else { 'loads before the game, beta' }
+    if ($movedFrom) { $label += ", moving old copy from $movedFrom" }
+    $work.Mods.Add("$($file.Name)  ($label)")
     return $target
 }
 
@@ -533,6 +544,41 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
 function Copy-Work($work, [string]$mods) {
     $backup = Join-Path $mods ('.pengvin\data\vise\replaced\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     $kept = 0; $replaced = 0
+    foreach ($rel in $work.Relocate) {
+        if (Test-Path -LiteralPath $rel.OldLib -PathType Leaf) {
+            $old = Join-Path $backup $rel.OldLib.Substring($mods.TrimEnd('\').Length + 1)
+            New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+            Move-Item -LiteralPath $rel.OldLib -Destination $old -Force
+            $replaced++
+        }
+        foreach ($ext in $settings) {
+            $oldCfg = Join-Path $rel.OldDir "$($rel.Stem)$ext"
+            if (-not (Test-Path -LiteralPath $oldCfg -PathType Leaf)) { continue }
+            $dstCfg = Join-Path $rel.Target "$($rel.Stem)$ext"
+            if (-not (Test-Path -LiteralPath $dstCfg)) {
+                New-Item -ItemType Directory -Force -Path $rel.Target | Out-Null
+                Move-Item -LiteralPath $oldCfg -Destination $dstCfg -Force
+            } else {
+                $old = Join-Path $backup $oldCfg.Substring($mods.TrimEnd('\').Length + 1)
+                New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+                Move-Item -LiteralPath $oldCfg -Destination $old -Force
+                $replaced++
+            }
+        }
+        $oldSub = Join-Path $rel.OldDir $rel.Stem
+        if (Test-Path -LiteralPath $oldSub -PathType Container) {
+            $dstSub = Join-Path $rel.Target $rel.Stem
+            if (-not (Test-Path -LiteralPath $dstSub)) {
+                New-Item -ItemType Directory -Force -Path $rel.Target | Out-Null
+                Move-Item -LiteralPath $oldSub -Destination $dstSub -Force
+            } else {
+                $old = Join-Path $backup $oldSub.Substring($mods.TrimEnd('\').Length + 1)
+                New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+                Move-Item -LiteralPath $oldSub -Destination $old -Force
+                $replaced++
+            }
+        }
+    }
     foreach ($file in $work.Files) {
         Update-Window
         if (Test-Path -LiteralPath $file.To) {
