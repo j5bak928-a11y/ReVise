@@ -13,6 +13,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using System.Windows.Shell;
@@ -29,9 +30,98 @@ namespace ReVISEApp
         {
             Application app = new Application();
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
+            ApplyDarkStyles(app);
             MainWindow win = new MainWindow(args);
             app.Run(win);
             return 0;
+        }
+
+        private static void ApplyDarkStyles(Application app)
+        {
+            const string xaml =
+                "<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                "xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>" +
+                "<Style x:Key='DarkScrollThumb' TargetType='Thumb'>" +
+                "  <Setter Property='OverridesDefaultStyle' Value='True'/>" +
+                "  <Setter Property='IsTabStop' Value='False'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='Thumb'>" +
+                "        <Border x:Name='thumb' Background='#323646' CornerRadius='4' Margin='1'/>" +
+                "        <ControlTemplate.Triggers>" +
+                "          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='thumb' Property='Background' Value='#4A5066'/></Trigger>" +
+                "          <Trigger Property='IsDragging' Value='True'><Setter TargetName='thumb' Property='Background' Value='#5F6782'/></Trigger>" +
+                "        </ControlTemplate.Triggers>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>" +
+                "<Style x:Key='DarkScrollPageBtn' TargetType='RepeatButton'>" +
+                "  <Setter Property='OverridesDefaultStyle' Value='True'/>" +
+                "  <Setter Property='IsTabStop' Value='False'/>" +
+                "  <Setter Property='Focusable' Value='False'/>" +
+                "  <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate></Setter.Value></Setter>" +
+                "</Style>" +
+                "<Style TargetType='ScrollBar'>" +
+                "  <Setter Property='Stylus.IsFlicksEnabled' Value='False'/>" +
+                "  <Setter Property='Background' Value='Transparent'/>" +
+                "  <Setter Property='Width' Value='8'/>" +
+                "  <Setter Property='MinWidth' Value='8'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='ScrollBar'>" +
+                "        <Grid x:Name='Bg' Background='Transparent' SnapsToDevicePixels='True'>" +
+                "          <Track x:Name='PART_Track' IsDirectionReversed='True' IsEnabled='{TemplateBinding IsMouseOver}'>" +
+                "            <Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource DarkScrollPageBtn}' Command='ScrollBar.PageUpCommand'/></Track.DecreaseRepeatButton>" +
+                "            <Track.Thumb><Thumb Style='{StaticResource DarkScrollThumb}'/></Track.Thumb>" +
+                "            <Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource DarkScrollPageBtn}' Command='ScrollBar.PageDownCommand'/></Track.IncreaseRepeatButton>" +
+                "          </Track>" +
+                "        </Grid>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "  <Style.Triggers>" +
+                "    <Trigger Property='Orientation' Value='Horizontal'>" +
+                "      <Setter Property='Width' Value='Auto'/>" +
+                "      <Setter Property='MinWidth' Value='0'/>" +
+                "      <Setter Property='Height' Value='8'/>" +
+                "      <Setter Property='MinHeight' Value='8'/>" +
+                "      <Setter Property='Template'>" +
+                "        <Setter.Value>" +
+                "          <ControlTemplate TargetType='ScrollBar'>" +
+                "            <Grid Background='Transparent' SnapsToDevicePixels='True'>" +
+                "              <Track x:Name='PART_Track' IsDirectionReversed='False'>" +
+                "                <Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource DarkScrollPageBtn}' Command='ScrollBar.PageLeftCommand'/></Track.DecreaseRepeatButton>" +
+                "                <Track.Thumb><Thumb Style='{StaticResource DarkScrollThumb}'/></Track.Thumb>" +
+                "                <Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource DarkScrollPageBtn}' Command='ScrollBar.PageRightCommand'/></Track.IncreaseRepeatButton>" +
+                "              </Track>" +
+                "            </Grid>" +
+                "          </ControlTemplate>" +
+                "        </Setter.Value>" +
+                "      </Setter>" +
+                "    </Trigger>" +
+                "  </Style.Triggers>" +
+                "</Style>" +
+                "<Style TargetType='ToolTip'>" +
+                "  <Setter Property='Background' Value='#1F222C'/>" +
+                "  <Setter Property='Foreground' Value='#ECEFF5'/>" +
+                "  <Setter Property='BorderBrush' Value='#323646'/>" +
+                "  <Setter Property='BorderThickness' Value='1'/>" +
+                "  <Setter Property='Padding' Value='9,5'/>" +
+                "  <Setter Property='FontSize' Value='12'/>" +
+                "  <Setter Property='Template'>" +
+                "    <Setter.Value>" +
+                "      <ControlTemplate TargetType='ToolTip'>" +
+                "        <Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6' Padding='{TemplateBinding Padding}'>" +
+                "          <ContentPresenter/>" +
+                "        </Border>" +
+                "      </ControlTemplate>" +
+                "    </Setter.Value>" +
+                "  </Setter>" +
+                "</Style>" +
+                "</ResourceDictionary>";
+            ResourceDictionary rd = (ResourceDictionary)XamlReader.Parse(xaml);
+            app.Resources.MergedDictionaries.Add(rd);
         }
     }
 
@@ -901,7 +991,7 @@ namespace ReVISEApp
 
             // Mod cards list
             ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-            StackPanel listPanel = new StackPanel();
+            StackPanel listPanel = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
             g.Tag = listPanel;
             RebuildModListPanel(listPanel);
             sv.Content = listPanel;
