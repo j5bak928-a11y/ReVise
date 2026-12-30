@@ -1,0 +1,41 @@
+# Tests add-mod.ps1 in a temporary folder, with made-up mods:
+#   powershell -NoProfile -ExecutionPolicy Bypass -STA -File wingvin/installer/test-add-mod.ps1
+$ErrorActionPreference = 'Stop'
+$base = Join-Path ([IO.Path]::GetTempPath()) ('revise-test-' + [guid]::NewGuid().ToString('N'))
+$root = "$base\WingVIn"; $mods = "$root\mods"; $data = "$mods\.pengvin\data\vise"; $in = "$base\in [1]"
+$script:failed = 0
+function Put([string]$path, [string]$text) { New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($path)) | Out-Null; [IO.File]::WriteAllText($path, $text) }
+function Add([string[]]$paths) { return (& (Join-Path $PSScriptRoot 'add-mod.ps1') -Folder $root -Quiet -Items $paths 6>&1 | Out-String) }
+function Check([string]$what, [bool]$ok) { if ($ok) { "ok    $what" } else { "WRONG $what"; $script:failed++ } }
+function Text([string]$path) { if (Test-Path -LiteralPath $path) { return [IO.File]::ReadAllText($path) } }
+try {
+    Put "$root\WingVIn.exe" ''; Put "$mods\vise\vise.dll" ''
+    Put "$in\scripts\a.luau" 'one'; Put "$in\scripts\lib\b.luau" 'lib'; Put "$in\scripts\a.json" 'theirs'; Put "$in\scripts\README.md" 'x'
+    $null = Add "$in\scripts"
+    Check 'a script and its lib' ((Text "$data\user-scripts\a.luau") -eq 'one' -and (Text "$data\user-scripts\lib\b.luau") -eq 'lib')
+    Check 'the README stays out' (-not (Test-Path -LiteralPath "$data\user-scripts\README.md"))
+    Put "$data\user-scripts\a.json" 'mine'; Put "$in\scripts\a.luau" 'two'
+    $null = Add "$in\scripts"
+    Check 'an update replaces the script' ((Text "$data\user-scripts\a.luau") -eq 'two')
+    Check 'an update keeps settings' ((Text "$data\user-scripts\a.json") -eq 'mine')
+    Check 'the old script is kept' ([bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter a.luau))
+    Put "$in\pack\vise.mod.json" '{"id":"my-pack"}'; Put "$in\pack\scripts\main.luau" 'x'
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory("$in\pack", "$in\pack-1.0.zip")
+    $null = Add "$in\pack-1.0.zip"
+    Check 'a package from a ZIP' ((Text "$data\packages\my-pack\scripts\main.luau") -eq 'x')
+    Put "$in\bad\vise.mod.json" '{"id":"..\\..\\x"}'
+    Check 'a package with a path for a name' ((Add "$in\bad") -match 'not a name')
+    $zip = [IO.Compression.ZipFile]::Open("$in\slip.zip", 'Create'); [void]$zip.CreateEntry('../../../evil.luau'); $zip.Dispose()
+    Check 'a ZIP that writes outside its folder' ((Add "$in\slip.zip") -match 'cannot be unpacked' -and -not (Get-ChildItem -LiteralPath $base -Recurse -Filter evil*))
+    Put "$in\junk.dll" 'junk'
+    Check 'a file that is no library' ((Add "$in\junk.dll") -match 'not a 64-bit')
+    # A real library that is neither a plugin nor a mod for WingVIn.
+    Copy-Item "$env:SystemRoot\System32\choice.exe" "$in\old.dll"; Put "$in\old.ini" 'x'
+    $null = Add "$in\old.dll"
+    Check 'an old .dll with its .ini' ((Test-Path -LiteralPath "$data\early\old.dll") -and (Text "$data\early\old.ini") -eq 'x')
+    Remove-Item -LiteralPath "$data\early\old.dll"; New-Item -ItemType Directory "$mods\other\early" | Out-Null; Copy-Item -LiteralPath "$in\old.dll" "$mods\other\early\"
+    Check 'the same mod twice' ((Add "$in\old.dll") -match 'already there' -and -not (Test-Path -LiteralPath "$data\early\old.dll"))
+} finally { Remove-Item -LiteralPath $base -Recurse -Force }
+if ($script:failed) { "$script:failed wrong"; exit 1 }
+'All right.'

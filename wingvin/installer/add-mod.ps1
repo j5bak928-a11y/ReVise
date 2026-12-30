@@ -1,0 +1,288 @@
+# Puts mods (ZIP, folder or file) in the folder where ReVISE loads them. Started by "Add mod to ReVISE.bat"; mods can be
+# dropped on that file or on its window. It needs no administrator, downloads nothing and starts nothing of the mod.
+#   -Folder <WingVIn folder> -Quiet -Items <paths>   add without questions
+#   -Plan                                            only say what it would do
+param([string]$Folder, [string[]]$Items, [switch]$Quiet, [switch]$Plan)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.IO.Compression.FileSystem
+$source = $PSScriptRoot
+$title = 'Add mod to ReVISE'
+. (Join-Path $PSScriptRoot 'wingvin.ps1')
+
+# VISE's own parts, which ReVISE has built in, and the start-up files of other loaders.
+$builtIn = 'vise-luau', 'vise-menu', 'vise-vfs', 'vise-textures', 'vise-console', 'vise-mnk', 'vise_core', 'ViceHook'
+$loaders = 'version', 'dinput8', 'dxgi', 'winmm', 'xinput1_4', 'xinput1_3', 'd3d12', 'dsound'
+# Folders that other loaders use, and so do ZIPs of mods for them.
+$known = 'plugins', 'scripts', 'mods', 'packages', 'early', 'user-plugins', 'user-scripts'
+$papers = '^(readme|licen[cs]e|changelog|changes|credits|notice)([._ -].*)?$'
+# What the player may have changed: an update leaves it alone.
+$settings = '.ini', '.cfg', '.json', '.toml', '.state', '.sqlite3'
+
+# The names a 64-bit Windows library exports and the libraries it needs; $null for any other file.
+function Read-Library([string]$path) {
+    $b = [IO.File]::ReadAllBytes($path)
+    try {
+        if ($b.Length -lt 512 -or [BitConverter]::ToUInt16($b, 0) -ne 0x5A4D) { return $null }
+        $pe = [BitConverter]::ToInt32($b, 60)
+        if ([BitConverter]::ToUInt32($b, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($b, $pe + 4) -ne 0x8664) { return $null }
+        $optional = $pe + 24
+        $first = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
+        $parts = for ($i = 0; $i -lt [BitConverter]::ToUInt16($b, $pe + 6); $i++) {
+            $s = $first + 40 * $i
+            , @([BitConverter]::ToUInt32($b, $s + 12), [Math]::Max([BitConverter]::ToUInt32($b, $s + 8), [BitConverter]::ToUInt32($b, $s + 16)), [BitConverter]::ToUInt32($b, $s + 20))
+        }
+        $at = { param($rva) foreach ($p in $parts) { if ($rva -ge $p[0] -and $rva -lt $p[0] + $p[1]) { return [int]($rva - $p[0] + $p[2]) } } throw 'outside the file' }
+        $name = { param($from) $to = [Array]::IndexOf($b, [byte]0, $from); [Text.Encoding]::ASCII.GetString($b, $from, $to - $from) }
+        $exports = @(); $needs = @()
+        $rva = [BitConverter]::ToUInt32($b, $optional + 112)
+        if ($rva) {
+            $e = & $at $rva
+            $count = [BitConverter]::ToUInt32($b, $e + 24)
+            if ($count) {
+                $table = & $at ([BitConverter]::ToUInt32($b, $e + 32))
+                $exports = for ($i = 0; $i -lt $count; $i++) { & $name (& $at ([BitConverter]::ToUInt32($b, $table + 4 * $i))) }
+            }
+        }
+        $rva = [BitConverter]::ToUInt32($b, $optional + 120)
+        if ($rva) {
+            for ($d = & $at $rva; [BitConverter]::ToUInt32($b, $d + 12); $d += 20) { $needs += & $name (& $at ([BitConverter]::ToUInt32($b, $d + 12))) }
+        }
+        return [pscustomobject]@{ Exports = @($exports); Needs = @($needs) }
+    } catch { return $null }
+}
+
+# plugin: started by VISE or ViceHook. early: does its work when it is loaded. wingvin: a mod for WingVIn itself.
+function Get-LibraryKind([IO.FileInfo]$file) {
+    if ($builtIn -contains $file.BaseName) { return 'builtin' }
+    if ($file.Extension -eq '.dll' -and $loaders -contains $file.BaseName) { return 'loader' }
+    $library = Read-Library $file.FullName
+    if (-not $library) { return 'broken' }
+    if ($library.Exports -contains 'pengvin_mod_entry') { return 'wingvin' }
+    if ($library.Exports -contains 'vise_plugin_init' -or $library.Needs -match '^(vise_core\.dll|ViceHook\.dll)$') { return 'plugin' }
+    if ($library.Needs -match '^(ScriptHook|Audacity)') { return 'other' }
+    return 'early'
+}
+
+function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string] } }
+
+function Add-Tree($work, [string]$from, [string]$to) {
+    $base = $from.TrimEnd('\').Length + 1
+    foreach ($file in Get-ChildItem -LiteralPath $from -File -Recurse -Force) { $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $to $file.FullName.Substring($base) }) }
+}
+
+function Test-Id([string]$id) { return $id -match '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
+
+# Where a library of this name already is, other than in $target.
+function Find-Same([string]$mods, [string]$data, [string]$target, [string]$stem) {
+    $places = @("$data\early", "$data\user-plugins") + @(Get-ChildItem -LiteralPath $mods -Directory | ForEach-Object { Join-Path $_.FullName 'early'; Join-Path $_.FullName 'plugins' })
+    foreach ($place in $places) {
+        if ($place -eq $target -or -not (Test-Path -LiteralPath $place)) { continue }
+        $hit = Get-ChildItem -LiteralPath $place -File | Where-Object { $_.BaseName -eq $stem -and $_.Extension -in '.asi', '.dll' } | Select-Object -First 1
+        if ($hit) { return $hit.FullName }
+    }
+}
+
+function Add-Library($work, [IO.FileInfo]$file, [string]$kind, [string]$mods, [string]$data) {
+    switch ($kind) {
+        'builtin' { $work.Notes.Add("$($file.Name): not needed, ReVISE has it built in."); return $null }
+        'loader' { $work.Notes.Add("$($file.Name): not needed, it starts another loader."); return $null }
+        'broken' { $work.Notes.Add("$($file.Name): not a 64-bit Windows library."); return $null }
+        'wingvin' { $work.Notes.Add("$($file.Name): a mod for WingVIn itself, but its mod.toml is missing."); return $null }
+        'other' { $work.Notes.Add("$($file.Name): made for a loader that ReVISE does not support."); return $null }
+    }
+    $target = if ($kind -eq 'plugin') { "$data\user-plugins" } else { "$data\early" }
+    $same = Find-Same $mods $data $target $file.BaseName
+    if ($same) { $work.Notes.Add("$($file.Name): already there: $same"); return $null }
+    # ReVISE starts only .asi files as plugins.
+    $name = if ($kind -eq 'plugin') { "$($file.BaseName).asi" } else { $file.Name }
+    $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $name })
+    $work.Mods.Add($(if ($kind -eq 'plugin') { "$($file.Name)  (plugin)" } else { "$($file.Name)  (loads before the game, beta)" }))
+    return $target
+}
+
+function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
+    $toml = Join-Path $path 'mod.toml'
+    if (Test-Path -LiteralPath $toml -PathType Leaf) {
+        $libraries = @(Get-ChildItem -LiteralPath $path -Filter *.dll -File | Where-Object { (Get-LibraryKind $_) -eq 'wingvin' })
+        $id = [regex]::Match([IO.File]::ReadAllText($toml), '(?m)^\s*id\s*=\s*"([^"]+)"').Groups[1].Value
+        if (-not $id) { $id = Split-Path $path -Leaf }
+        if (-not $libraries) { $work.Notes.Add("${id}: a mod for WingVIn without a Windows library in it.") }
+        elseif ($id -eq 'vise') { $work.Notes.Add('ReVISE itself: use "Install ReVISE.bat" for that.') }
+        elseif (-not (Test-Id $id)) { $work.Notes.Add("${id}: not a name for a mod.") }
+        else { Add-Tree $work $path (Join-Path $mods $id); $work.Enable.Add($id); $work.Mods.Add("$id  (mod for WingVIn)") }
+        return
+    }
+    $json = Join-Path $path 'vise.mod.json'
+    if (Test-Path -LiteralPath $json -PathType Leaf) {
+        $id = try { [string]([IO.File]::ReadAllText($json) | ConvertFrom-Json).id } catch { '' }
+        if (-not $id) { $id = Split-Path $path -Leaf }
+        if (-not (Test-Id $id)) { $work.Notes.Add("${id}: not a name for a VISE package."); return }
+        Add-Tree $work $path "$data\packages\$id"; $work.Mods.Add("$id  (VISE package)")
+        return
+    }
+    $files = @(Get-ChildItem -LiteralPath $path -File -Force)
+    $folders = @(Get-ChildItem -LiteralPath $path -Directory -Force)
+    $kinds = @{}
+    $libraries = @($files | Where-Object { $_.Extension -in '.asi', '.dll' })
+    foreach ($file in $libraries) { $kinds[$file.Name] = Get-LibraryKind $file }
+    $hasPlugin = $kinds.Values -contains 'plugin'
+    $targets = @()
+    $rest = @()
+    foreach ($file in $libraries) {
+        # A plain .dll next to a plugin is a part of that plugin.
+        if ($hasPlugin -and $file.Extension -eq '.dll' -and $kinds[$file.Name] -eq 'early') { $rest += $file; continue }
+        $target = Add-Library $work $file $kinds[$file.Name] $mods $data
+        if ($target -and $targets -notcontains $target) { $targets += $target }
+    }
+    $scripts = @($files | Where-Object { $_.Extension -in '.luau', '.lua' })
+    if ($targets) {
+        $rest += $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }
+        foreach ($target in $targets) {
+            foreach ($file in $rest) { $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $file.Name }) }
+            foreach ($sub in $folders | Where-Object { $known -notcontains $_.Name }) { Add-Tree $work $sub.FullName (Join-Path $target $sub.Name) }
+        }
+        foreach ($sub in $folders | Where-Object { $known -contains $_.Name }) { Add-Folder $work $sub.FullName $mods $data }
+    }
+    if ($scripts) {
+        foreach ($file in $scripts) {
+            if ($file.Extension -eq '.lua') { $work.Notes.Add("$($file.Name): a Lua script for another loader; ReVISE runs .luau."); continue }
+            $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }); $work.Mods.Add("$($file.Name)  (script)")
+        }
+        if (-not $targets) {
+            foreach ($file in $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }) { $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }) }
+            foreach ($sub in $folders) {
+                if ($known -contains $sub.Name) { Add-Folder $work $sub.FullName $mods $data } else { Add-Tree $work $sub.FullName "$data\user-scripts\$($sub.Name)" }
+            }
+        }
+    }
+    if ($targets -or $scripts) { return }
+    if (-not $libraries -and (Split-Path $path -Leaf) -in 'stream', 'textures') {
+        $work.Notes.Add("$(Split-Path $path -Leaf): game files; see 'Models, textures' in the README for where they go.")
+        return
+    }
+    foreach ($sub in $folders) { Add-Folder $work $sub.FullName $mods $data }
+}
+
+# A single file: with the settings file and the folder of the same name next to it.
+function Add-File($work, [IO.FileInfo]$file, [string]$mods, [string]$data) {
+    if ($file.Extension -eq '.luau') {
+        $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }); $work.Mods.Add("$($file.Name)  (script)")
+        $target = "$data\user-scripts"
+    } elseif ($file.Extension -in '.asi', '.dll') {
+        $target = Add-Library $work $file (Get-LibraryKind $file) $mods $data
+    } else { $work.Notes.Add("$($file.Name): not a mod that ReVISE knows. Use the mod's ZIP, folder, .asi, .dll or .luau."); return }
+    if (-not $target) { return }
+    $beside = Join-Path $file.DirectoryName $file.BaseName
+    if (Test-Path -LiteralPath "$beside.ini" -PathType Leaf) { $work.Files.Add([pscustomobject]@{ From = "$beside.ini"; To = Join-Path $target "$($file.BaseName).ini" }) }
+    if (Test-Path -LiteralPath $beside -PathType Container) { Add-Tree $work $beside (Join-Path $target $file.BaseName) }
+}
+
+function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
+    $work = New-Work
+    $data = Join-Path $mods '.pengvin\data\vise'
+    $n = 0
+    foreach ($path in $paths) {
+        if (-not (Test-Path -LiteralPath $path)) { $work.Notes.Add("${path}: not found."); continue }
+        $before = $work.Files.Count + $work.Notes.Count
+        $item = Get-Item -LiteralPath $path -Force
+        if ($item.PSIsContainer) { Add-Folder $work $item.FullName $mods $data }
+        elseif ($item.Extension -eq '.zip') {
+            # The folder keeps the name of the ZIP: a mod without a name of its own gets it.
+            $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
+            try { [IO.Compression.ZipFile]::ExtractToDirectory($item.FullName, $to) } catch { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
+            Add-Folder $work $to $mods $data
+        } else { Add-File $work $item $mods $data }
+        if ($before -eq $work.Files.Count + $work.Notes.Count) { $work.Notes.Add("$($item.Name): no mod for ReVISE found in it.") }
+    }
+    $root = [IO.Path]::GetFullPath($mods).TrimEnd('\') + '\'
+    foreach ($file in $work.Files) { if (-not [IO.Path]::GetFullPath($file.To).StartsWith($root, 'OrdinalIgnoreCase')) { throw "$($file.To) is not in WingVIn's mods folder." } }
+    return $work
+}
+
+function Copy-Work($work, [string]$mods) {
+    $backup = Join-Path $mods ('.pengvin\data\vise\replaced\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    $kept = 0; $replaced = 0
+    foreach ($file in $work.Files) {
+        if (Test-Path -LiteralPath $file.To) {
+            if ((Get-FileHash -LiteralPath $file.To).Hash -eq (Get-FileHash -LiteralPath $file.From).Hash) { continue }
+            if ($settings -contains [IO.Path]::GetExtension($file.To) -and [IO.Path]::GetFileName($file.To) -notin 'mod.toml', 'vise.mod.json') { $kept++; continue }
+            $old = Join-Path $backup $file.To.Substring($mods.TrimEnd('\').Length + 1)
+            New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+            Copy-Item -LiteralPath $file.To -Destination $old
+            $replaced++
+        }
+        New-Item -ItemType Directory -Force -Path (Split-Path $file.To) | Out-Null
+        Copy-Item -LiteralPath $file.From -Destination $file.To -Force
+        if ((Get-FileHash -LiteralPath $file.To).Hash -ne (Get-FileHash -LiteralPath $file.From).Hash) { throw "$($file.To) was not copied right." }
+    }
+    foreach ($id in $work.Enable) { Enable-Mod $mods $id }
+    $text = ''
+    if ($kept) { $text += "`n`nYour own settings were kept ($kept files)." }
+    if ($replaced) { $text += "`n`n$replaced older files were replaced. They are kept in:`n$backup" }
+    return $text
+}
+
+function Add-Mods([string[]]$paths, [string]$root) {
+    $mods = Join-Path $root 'mods'
+    if (-not (Test-Path -LiteralPath (Join-Path $mods 'vise\vise.dll'))) { throw 'ReVISE is not in this WingVIn yet. Start "Install ReVISE.bat" first.' }
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ('revise-mod-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    try {
+        $work = Get-Work $paths $mods $temp
+        $notes = if ($work.Notes.Count) { "`n`nNot added:`n- " + (($work.Notes | Select-Object -Unique) -join "`n- ") } else { '' }
+        if ($Plan) { $work.Files | ForEach-Object { $_.To.Substring($mods.Length + 1) }; $work.Notes | ForEach-Object { "NOTE $_" }; return }
+        if (-not $work.Mods.Count) { [void](Show-Text "Nothing was added.$notes" 'OK' 'Warning'); return }
+        $list = '- ' + (@($work.Mods | Select-Object -First 15) -join "`n- ")
+        if ($work.Mods.Count -gt 15) { $list += "`n- and $($work.Mods.Count - 15) more" }
+        if ((Show-Text "Add to ReVISE?`n`n$list$notes`n`nMods can do anything on your PC that you can do. Only add mods from people you trust." 'OKCancel' 'Question') -ne 'OK') { return }
+        while (@(Get-RunningFolder) -contains $root) {
+            if ($Quiet) { throw 'WingVIn is open. Close it first.' }
+            if ((Show-Text 'WingVIn is open. Save your game, close WingVIn, then press Retry.' 'RetryCancel' 'Warning') -ne 'Retry') { return }
+        }
+        $more = Copy-Work $work $mods
+        [void](Show-Text "Added. Start WingVIn to play with it.$more")
+    } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+# What was dropped on the .bat file, from the command line of the window it runs in: cmd itself changes some names.
+function Get-Dropped {
+    $parent = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+    $line = [string](Get-CimInstance Win32_Process -Filter "ProcessId=$parent").CommandLine
+    $at = $line.IndexOf('Add mod to ReVISE.bat', [StringComparison]::OrdinalIgnoreCase)
+    if ($at -lt 0) { return }
+    [regex]::Matches($line.Substring($at + 'Add mod to ReVISE.bat'.Length).TrimStart('"'), '"([^"]+)"|([^\s"]+)') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Where-Object { [IO.Path]::IsPathRooted($_) }
+}
+
+function Show-Window([string]$root) {
+    $form = New-Object System.Windows.Forms.Form -Property @{ Text = $title; Width = 460; Height = 300; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; AllowDrop = $true; Font = New-Object System.Drawing.Font 'Segoe UI', 10 }
+    $label = New-Object System.Windows.Forms.Label -Property @{ Text = "Drop mods here`n`nZIP, folder, .asi, .dll or .luau"; Dock = 'Fill'; TextAlign = 'MiddleCenter' }
+    $button = New-Object System.Windows.Forms.Button -Property @{ Text = 'Choose files...'; Dock = 'Bottom'; Height = 40 }
+    $where = New-Object System.Windows.Forms.Label -Property @{ Text = "WingVIn: $root"; Dock = 'Top'; Height = 32; TextAlign = 'MiddleCenter'; AutoEllipsis = $true }
+    $form.Controls.AddRange(@($label, $button, $where))
+    $run = { param($paths) try { Add-Mods $paths $root } catch { [void](Show-Text $_.Exception.Message 'OK' 'Error') } }
+    $form.Add_DragEnter({ if ($_.Data.GetDataPresent('FileDrop')) { $_.Effect = 'Copy' } })
+    $form.Add_DragDrop({ & $run ([string[]]$_.Data.GetData('FileDrop')) })
+    $button.Add_Click({
+        $dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Multiselect = $true; Filter = 'Mods|*.zip;*.asi;*.dll;*.luau|All files|*.*' }
+        if ($dialog.ShowDialog() -eq 'OK') { & $run $dialog.FileNames }
+    })
+    [void]$form.ShowDialog()
+}
+
+try {
+    if (-not $Folder) {
+        if ($Quiet) { throw 'Use -Folder with -Quiet.' }
+        Write-Host 'Looking for WingVIn...'
+        $Folder = @(Find-WingVIn | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'mods\vise\vise.dll') })[0]
+        if (-not $Folder) { [void](Show-Text 'No WingVIn with ReVISE was found. Choose the WingVIn folder.'); $Folder = Select-Folder }
+        if (-not $Folder) { exit 2 }
+    }
+    if (-not (Test-WingVIn $Folder)) { throw "There is no WingVIn.exe in $Folder" }
+    $Folder = (Get-Item -LiteralPath $Folder).FullName
+    if (-not $Items -and -not $Quiet) { $Items = @(Get-Dropped) }
+    if ($Items) { Add-Mods $Items $Folder } elseif (-not $Quiet) { Show-Window $Folder }
+    exit 0
+} catch {
+    [void](Show-Text "The mod was not added.`n`n$($_.Exception.Message)" 'OK' 'Error')
+    exit 1
+}

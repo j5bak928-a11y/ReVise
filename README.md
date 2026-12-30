@@ -22,6 +22,9 @@ finds WingVIn and puts ReVISE in the right place. The steps by hand are there to
 
 Most mods made for VISE should work, but not every one is tested.
 
+To add a mod, drop its ZIP, folder or file on `Add mod to ReVISE.bat`, or start that file and drop mods on its window. It
+picks the right folder, shows what it will add, and keeps your settings and the files it replaces. By hand:
+
 | Mod | What it needs |
 |---|---|
 | VISE plugin (`.asi`) | No rebuild. Put the original file in `mods/.pengvin/data/vise/user-plugins`, with the files that came with it. |
