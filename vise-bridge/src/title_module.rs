@@ -63,6 +63,7 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn VirtualQuery(address: *const c_void, out: *mut Region, size: usize) -> usize;
+    fn VirtualQueryEx(process: *mut c_void, address: *const c_void, out: *mut Region, size: usize) -> usize;
     fn VirtualProtect(address: *mut c_void, size: usize, protect: u32, old: *mut u32) -> i32;
     fn GetModuleFileNameW(module: Module, out: *mut u16, size: u32) -> u32;
     fn GetModuleFileNameA(module: Module, out: *mut u8, size: u32) -> u32;
@@ -407,9 +408,51 @@ unsafe extern "system" fn handle_a(name: *const u8) -> Module {
 
 /// `name` is an address inside the module.
 const FROM_ADDRESS: u32 = 4;
+const MEM_FREE: u32 = 0x10000;
+const MEM_IMAGE: u32 = 0x0100_0000;
+/// Upper bound on how large a title image can be, so queries elsewhere skip checking the title header.
+const TITLE_MAX_SIZE: usize = 1 << 30;
 
 fn in_title(address: usize) -> bool {
+    if !(TITLE_BASE..TITLE_BASE + TITLE_MAX_SIZE).contains(&address) {
+        return false;
+    }
     title().is_some_and(|(size, _)| (TITLE_BASE..TITLE_BASE + size as usize).contains(&address))
+}
+
+/// Shows a mapped region inside the title as a loaded image (`MEM_IMAGE`), as Windows reports for a DLL.
+fn show_as_image(region: &mut Region, inside_title: bool) {
+    if inside_title && region.state != MEM_FREE {
+        region.kind = MEM_IMAGE;
+        region.allocation_base = TITLE_BASE;
+    }
+}
+
+unsafe extern "system" fn virtual_query(address: *const c_void, out: *mut Region, size: usize) -> usize {
+    // SAFETY: the caller's own arguments.
+    unsafe {
+        let written = VirtualQuery(address, out, size);
+        if written >= size_of::<Region>() && !out.is_null() {
+            show_as_image(&mut *out, in_title(address as usize));
+        }
+        written
+    }
+}
+
+unsafe extern "system" fn virtual_query_ex(
+    process: *mut c_void,
+    address: *const c_void,
+    out: *mut Region,
+    size: usize,
+) -> usize {
+    // SAFETY: the caller's own arguments.
+    unsafe {
+        let written = VirtualQueryEx(process, address, out, size);
+        if written >= size_of::<Region>() && !out.is_null() && this_process(process) {
+            show_as_image(&mut *out, in_title(address as usize));
+        }
+        written
+    }
 }
 
 unsafe extern "system" fn handle_ex_w(flags: u32, name: *const u16, out: *mut Module) -> i32 {
@@ -541,6 +584,8 @@ fn stand_in(name: &CStr) -> Option<usize> {
         b"Module32Next" => module_next_a as *const () as usize,
         b"QueryFullProcessImageNameW" => image_name_w as *const () as usize,
         b"QueryFullProcessImageNameA" => image_name_a as *const () as usize,
+        b"VirtualQuery" => virtual_query as *const () as usize,
+        b"VirtualQueryEx" => virtual_query_ex as *const () as usize,
         b"GetProcAddress" => proc_address as *const () as usize,
         _ => return None,
     })
@@ -802,10 +847,35 @@ mod tests {
             let kernel = GetModuleHandleW(kernel.as_ptr());
             let ours = proc_address(kernel, c"GetModuleFileNameW".as_ptr());
             assert_eq!(ours as usize, file_name_w as *const () as usize);
+            let vq = proc_address(kernel, c"VirtualQuery".as_ptr());
+            assert_eq!(vq as usize, virtual_query as *const () as usize);
             let other = proc_address(kernel, c"Sleep".as_ptr());
             assert_eq!(other, GetProcAddress(kernel, c"Sleep".as_ptr()));
             assert!(proc_address(kernel, c"NoSuchCall".as_ptr()).is_null());
         }
+    }
+
+    #[test]
+    fn a_title_region_looks_like_a_loaded_image() {
+        // SAFETY: plain data, for which zeros are valid.
+        let mut committed: Region = unsafe { std::mem::zeroed() };
+        committed.state = 0x1000;
+        committed.kind = 0x20000;
+        show_as_image(&mut committed, true);
+        assert_eq!(committed.kind, MEM_IMAGE);
+        assert_eq!(committed.allocation_base, TITLE_BASE);
+
+        let mut free: Region = unsafe { std::mem::zeroed() };
+        free.state = MEM_FREE;
+        free.kind = 0;
+        show_as_image(&mut free, true);
+        assert_eq!(free.kind, 0);
+
+        let mut outside: Region = unsafe { std::mem::zeroed() };
+        outside.state = 0x1000;
+        outside.kind = 0x20000;
+        show_as_image(&mut outside, false);
+        assert_eq!(outside.kind, 0x20000);
     }
 
     #[test]
