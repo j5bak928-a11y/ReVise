@@ -285,6 +285,8 @@ namespace ReVISEApp
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {
+            try { AppCore.CleanupOldSelfUpdateFiles(Process.GetCurrentProcess().MainModule.FileName); } catch { }
+
             // Auto-detect WingVIn
             List<string> found = AppCore.FindWingVInFolders(_appDir);
             string preferred = found.FirstOrDefault(f => AppCore.ReadModTomlVersion(Path.Combine(f, @"mods\vise")) != null)
@@ -2125,8 +2127,60 @@ namespace ReVISEApp
                 return;
             }
             string ver = rel != null ? rel.Version : "newest";
+            string args = "-Folder " + AppCore.PsQuote(_status.Folder) + " -AppDir " + AppCore.PsQuote(_appDir) + " -Quiet";
+            _busy = true;
+            _actionLog = "Downloading and installing ReVISE v" + ver + "...";
             SetBanner("Downloading and installing ReVISE v" + ver + "...", false);
-            RunInstallAction(script, "-Folder " + AppCore.PsQuote(_status.Folder) + " -Quiet", "Downloading and installing ReVISE v" + ver + "...", false);
+            RenderActiveTab();
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ScriptRunResult res;
+                try { res = AppCore.RunPowerShellScript(script, args, false); }
+                catch (Exception ex) { res = new ScriptRunResult { ExitCode = 1, Output = ex.Message }; }
+
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    _busy = false;
+                    _actionLog = string.IsNullOrEmpty(res.Output) ? (res.ExitCode == 0 ? "Completed." : "Finished with code " + res.ExitCode) : res.Output;
+                    if (res.ExitCode == 0)
+                    {
+                        string stagedExe = null;
+                        foreach (string rawLine in (_actionLog ?? "").Split('\n'))
+                        {
+                            string t = rawLine.Trim();
+                            if (t.StartsWith("APP_UPDATE ")) stagedExe = t.Substring(11).Trim();
+                        }
+                        string currentExe = null;
+                        try { currentExe = Process.GetCurrentProcess().MainModule.FileName; } catch { }
+                        if (!string.IsNullOrEmpty(stagedExe) && File.Exists(stagedExe) && !string.IsNullOrEmpty(currentExe))
+                        {
+                            SetBanner("ReVISE v" + ver + " installed! Restarting ReVISE.exe...", false);
+                            try
+                            {
+                                AppCore.LaunchSelfUpdateAndRestart(currentExe, stagedExe, Process.GetCurrentProcess().Id, true);
+                                Application.Current.Shutdown();
+                                return;
+                            }
+                            catch (Exception ex)
+                            {
+                                SetBanner("ReVISE v" + ver + " installed in WingVIn, but could not restart ReVISE.exe: " + ex.Message, true);
+                            }
+                        }
+                        else
+                        {
+                            string firstLine = _actionLog.Split('\n')[0].Trim();
+                            SetBanner(string.IsNullOrEmpty(firstLine) ? ("ReVISE v" + ver + " installed!") : firstLine, false);
+                        }
+                    }
+                    else
+                    {
+                        string firstLine = _actionLog.Split('\n')[0].Trim();
+                        SetBanner(string.IsNullOrEmpty(firstLine) ? ("Update failed (code " + res.ExitCode + ").") : firstLine, true);
+                    }
+                    RefreshAll();
+                });
+            });
         }
 
         private void OnUpdateReVISE(object sender, RoutedEventArgs e)

@@ -220,6 +220,21 @@ public static class Tests
                 fmt.Contains("What's new") &&
                 fmt.Contains("•  ReVISE app with ReVISE.exe") &&
                 !fmt.Contains("##") && !fmt.Contains("**") && !fmt.Contains("`"));
+
+            // 10. LaunchSelfUpdateAndRestart swaps ReVISE.exe.new -> ReVISE.exe cleanly
+            string fakeExe = Path.Combine(root, "O'Brien App", "ReVISE.exe");
+            string fakeNew = fakeExe + ".new";
+            Put(fakeExe, "old-exe-v027");
+            Put(fakeNew, "new-exe-v028");
+            using (System.Diagnostics.Process swapProc = AppCore.LaunchSelfUpdateAndRestart(fakeExe, fakeNew, 0, false))
+            {
+                swapProc.WaitForExit(10000);
+            }
+            Check("LaunchSelfUpdateAndRestart replaces ReVISE.exe cleanly and cleans up .new/.old",
+                File.Exists(fakeExe) &&
+                File.ReadAllText(fakeExe) == "new-exe-v028" &&
+                !File.Exists(fakeNew) &&
+                !File.Exists(fakeExe + ".old"));
         }
         finally
         {

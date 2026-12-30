@@ -1,8 +1,9 @@
 # Gets the newest ReVISE from its GitHub releases and installs it. Started by "Update ReVISE.bat". It needs no administrator,
 # asks before it downloads, checks the ZIP against GitHub's checksum, and keeps the version it replaces.
 #   -Folder <WingVIn folder> -Quiet   update there without questions
+#   -AppDir <ReVISE app folder>       also update ReVISE.exe, .bat files and bundled vise\ there
 #   -Api <address>                    another place to ask, for tests
-param([string]$Folder, [switch]$Quiet, [string]$Api = 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest')
+param([string]$Folder, [string]$AppDir, [switch]$Quiet, [string]$Api = 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression.FileSystem
@@ -43,6 +44,7 @@ try {
     if (-not $old) { throw "ReVISE is not installed in $Folder. Use `"Install ReVISE.bat`" first." }
 
     $from = $null
+    $zipRoot = $null
     $new = $null
     $localVer = Get-Version $source
     $sameDir = $source.TrimEnd('\') -ieq $vise.TrimEnd('\')
@@ -76,6 +78,7 @@ try {
         Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UserAgent "ReVISE/$old" -UseBasicParsing -TimeoutSec 600
         if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sum) { throw 'The download is damaged. Nothing was changed; try again.' }
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$temp\new")
+        $zipRoot = "$temp\new"
         $from = "$temp\new\vise"
         if ((Get-Version $from) -ne $new -or -not (Test-Path -LiteralPath "$from\vise.dll") -or -not (Test-Path -LiteralPath "$from\install.ps1")) { throw 'The ZIP is not a whole ReVISE. Nothing was changed.' }
     }
@@ -93,7 +96,56 @@ try {
         throw "ReVISE $old was put back. $said"
     }
     Ensure-ViseIni (Join-Path $Folder 'mods')
+
+    # Also update ReVISE.exe, .bat helpers and bundled vise\ when updating from a release ZIP.
+    $stagedExe = $null
+    if ($zipRoot -and (Test-Path -LiteralPath "$zipRoot\ReVISE.exe" -PathType Leaf)) {
+        $targetApp = $null
+        if ($AppDir -and (Test-Path -LiteralPath $AppDir -PathType Container)) {
+            $targetApp = (Get-Item -LiteralPath $AppDir).FullName
+        } else {
+            $parentDir = Split-Path $source -Parent
+            if ($parentDir -and (Test-Path -LiteralPath (Join-Path $parentDir 'ReVISE.exe') -PathType Leaf)) {
+                $targetApp = (Get-Item -LiteralPath $parentDir).FullName
+            }
+        }
+        if ($targetApp) {
+            foreach ($bat in 'Install ReVISE.bat', 'Add mod to ReVISE.bat', 'Update ReVISE.bat', 'Make bug report.bat') {
+                $srcBat = Join-Path $zipRoot $bat
+                if (Test-Path -LiteralPath $srcBat -PathType Leaf) {
+                    try { Copy-Item -LiteralPath $srcBat -Destination (Join-Path $targetApp $bat) -Force } catch {}
+                }
+            }
+            $bundledDir = Join-Path $targetApp 'vise'
+            if ((Test-Path -LiteralPath $bundledDir -PathType Container) -and ($bundledDir.TrimEnd('\') -ine $vise.TrimEnd('\'))) {
+                try { Copy-Tree $from $bundledDir $names } catch {}
+            }
+            $srcExe = Join-Path $zipRoot 'ReVISE.exe'
+            $dstExe = Join-Path $targetApp 'ReVISE.exe'
+            $srcHash = (Get-FileHash -LiteralPath $srcExe -Algorithm SHA256).Hash
+            if ($AppDir) {
+                # Running ReVISE.exe is locked by Windows: stage ReVISE.exe.new for safe swap on exit.
+                $staged = "$dstExe.new"
+                Copy-Item -LiteralPath $srcExe -Destination $staged -Force
+                if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -eq $srcHash) {
+                    $stagedExe = $staged
+                }
+            } else {
+                try {
+                    Copy-Item -LiteralPath $srcExe -Destination $dstExe -Force
+                } catch {
+                    $staged = "$dstExe.new"
+                    Copy-Item -LiteralPath $srcExe -Destination $staged -Force
+                    if ((Get-FileHash -LiteralPath $staged -Algorithm SHA256).Hash -eq $srcHash) {
+                        $stagedExe = $staged
+                    }
+                }
+            }
+        }
+    }
+
     [void](Show-Text "ReVISE $new is installed.`n`nYour old version $old is kept here:`n$kept")
+    if ($stagedExe) { Write-Output "APP_UPDATE $stagedExe" }
     exit 0
 } catch {
     [void](Show-Text "ReVISE was not updated.`n`n$($_.Exception.Message)" 'OK' 'Error')

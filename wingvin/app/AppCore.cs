@@ -1387,5 +1387,58 @@ namespace ReVISEApp
             cmd += "; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }";
             return RunPowerShellCommand(cmd, showWindow);
         }
+
+        public static void CleanupOldSelfUpdateFiles(string currentExePath)
+        {
+            if (string.IsNullOrEmpty(currentExePath)) return;
+            try
+            {
+                string oldPath = currentExePath + ".old";
+                if (File.Exists(oldPath)) File.Delete(oldPath);
+            }
+            catch { }
+        }
+
+        public static Process LaunchSelfUpdateAndRestart(string currentExePath, string stagedNewExePath, int waitPid, bool restartAfterSwap)
+        {
+            if (string.IsNullOrEmpty(currentExePath) || string.IsNullOrEmpty(stagedNewExePath))
+                throw new ArgumentException("Missing executable paths for self-update.");
+            string oldPath = currentExePath + ".old";
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("$ErrorActionPreference = 'Stop'");
+            if (waitPid > 0)
+            {
+                sb.AppendLine("try { Wait-Process -Id " + waitPid + " -Timeout 15 -ErrorAction SilentlyContinue } catch {}");
+            }
+            sb.AppendLine("$cur = " + PsQuote(currentExePath));
+            sb.AppendLine("$new = " + PsQuote(stagedNewExePath));
+            sb.AppendLine("$old = " + PsQuote(oldPath));
+            sb.AppendLine("$swapped = $false");
+            sb.AppendLine("for ($i = 0; $i -lt 15; $i++) {");
+            sb.AppendLine("  try {");
+            sb.AppendLine("    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }");
+            sb.AppendLine("    if (Test-Path -LiteralPath $cur) { Move-Item -LiteralPath $cur -Destination $old -Force }");
+            sb.AppendLine("    Move-Item -LiteralPath $new -Destination $cur -Force");
+            sb.AppendLine("    $swapped = $true; break");
+            sb.AppendLine("  } catch {");
+            sb.AppendLine("    if (-not (Test-Path -LiteralPath $cur) -and (Test-Path -LiteralPath $old)) { try { Move-Item -LiteralPath $old -Destination $cur -Force } catch {} }");
+            sb.AppendLine("    Start-Sleep -Milliseconds 250");
+            sb.AppendLine("  }");
+            sb.AppendLine("}");
+            sb.AppendLine("if ($swapped) { try { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue } } catch {} }");
+            if (restartAfterSwap)
+            {
+                sb.AppendLine("if ($swapped -and (Test-Path -LiteralPath $cur)) { Start-Process -FilePath $cur -WorkingDirectory (Split-Path -LiteralPath $cur -Parent) }");
+            }
+
+            string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString()));
+            ProcessStartInfo psi = new ProcessStartInfo();
+            psi.FileName = ps;
+            psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            return Process.Start(psi);
+        }
     }
 }
