@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -190,16 +191,28 @@ struct D3D12Context {
         if (FAILED(pCreateFactory2(0u, __uuidof(IDXGIFactory4), reinterpret_cast<void**>(&factory))) || !factory)
             return false;
 
-        HRESULT hr = pCreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
-                                   reinterpret_cast<void**>(&device));
+        // Prefer WARP software adapter by default so an opted-in D3D12 bridge cannot collide
+        // with AMD FSR / NVIDIA DLSS frame generation on the hardware GPU driver.
+        const char* mode = std::getenv("REVISE_D3D12_BRIDGE");
+        const bool prefer_hardware = (mode && _stricmp(mode, "hardware") == 0);
+        HRESULT hr = E_FAIL;
+        if (prefer_hardware) {
+            hr = pCreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
+                               reinterpret_cast<void**>(&device));
+        }
         if (FAILED(hr) || !device) {
             IDXGIAdapter* warp = nullptr;
             if (SUCCEEDED(factory->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void**>(&warp))) && warp) {
                 hr = pCreateDevice(warp, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
                                    reinterpret_cast<void**>(&device));
                 warp->Release();
-                used_warp = true;
+                if (SUCCEEDED(hr) && device)
+                    used_warp = true;
             }
+        }
+        if ((FAILED(hr) || !device) && !prefer_hardware) {
+            hr = pCreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
+                               reinterpret_cast<void**>(&device));
         }
         if (FAILED(hr) || !device) return false;
 

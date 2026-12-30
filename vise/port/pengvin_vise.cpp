@@ -6819,6 +6819,46 @@ std::vector<vise::core::DevBridgePluginInfo> dev_bridge_plugins()
     return out;
 }
 
+#ifdef _WIN32
+std::atomic<bool> g_d3d12_bridge_enabled{false};
+
+bool read_d3d12_bridge_opt_in(const std::filesystem::path& ini_path) noexcept
+{
+    if (const char* env = std::getenv("REVISE_D3D12_BRIDGE")) {
+        if (env[0] != '\0' && std::strcmp(env, "0") != 0 && _stricmp(env, "false") != 0)
+            return true;
+    }
+    if (ini_path.empty())
+        return false;
+    std::ifstream f(ini_path);
+    if (!f)
+        return false;
+    std::string line;
+    while (std::getline(f, line)) {
+        auto pos = line.find('#');
+        if (pos != std::string::npos) line.resize(pos);
+        pos = line.find(';');
+        if (pos != std::string::npos) line.resize(pos);
+        auto eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = line.substr(0, eq);
+        std::string val = line.substr(eq + 1);
+        auto trim = [](std::string& s) {
+            while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+            while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+        };
+        trim(key);
+        trim(val);
+        if (_stricmp(key.c_str(), "d3d12_bridge") == 0) {
+            return _stricmp(val.c_str(), "true") == 0 || val == "1" ||
+                   _stricmp(val.c_str(), "yes") == 0 || _stricmp(val.c_str(), "on") == 0 ||
+                   _stricmp(val.c_str(), "warp") == 0 || _stricmp(val.c_str(), "hardware") == 0;
+        }
+    }
+    return false;
+}
+#endif
+
 }  // namespace
 
 extern "C" {
@@ -6892,13 +6932,16 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
         wingvin_plugins_watch(
             std::filesystem::path(std::u8string(g_mod_dir.begin(), g_mod_dir.end())).parent_path().c_str(),
             [](const char* text) { vise_log_sink(nullptr, VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)}); });
-    wingvin_d3d12_init([](int warn, const char* text) {
-        if (text)
-            vise_log_sink(nullptr, warn ? VISE_LOG_WARN : VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)});
-    });
-    if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
-        gext && gext->gpu_ext.set_external_overlay) {
-        gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, &wingvin_d3d12_provide_frame, 0u);
+    g_d3d12_bridge_enabled.store(read_d3d12_bridge_opt_in(g_core_config_path), std::memory_order_release);
+    if (g_d3d12_bridge_enabled.load(std::memory_order_acquire)) {
+        wingvin_d3d12_init([](int warn, const char* text) {
+            if (text)
+                vise_log_sink(nullptr, warn ? VISE_LOG_WARN : VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)});
+        });
+        if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
+            gext && gext->gpu_ext.set_external_overlay) {
+            gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, &wingvin_d3d12_provide_frame, 0u);
+        }
     }
 #endif
     g_core->set_log_history(g_log_history.get());
@@ -7808,7 +7851,8 @@ void pengvin_vise_overlay(const pengvin_overlay_t* surface) noexcept
     // Uploads first, while nothing has been drawn: a newly stored game atlas, a rebuilt script font atlas.
     upload_game_atlas(*surface);
 #ifdef _WIN32
-    if (surface->width > 0.0f && surface->height > 0.0f) {
+    if (g_d3d12_bridge_enabled.load(std::memory_order_acquire) &&
+        surface->width > 0.0f && surface->height > 0.0f) {
         wingvin_d3d12_notify_viewport(static_cast<uint32_t>(surface->width), static_cast<uint32_t>(surface->height));
     }
 #endif
@@ -8236,11 +8280,13 @@ void pengvin_vise_shutdown() noexcept
     }
     // After the plugins, which take their own pause rows out, and before what both sides point at.
 #ifdef _WIN32
-    if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
-        gext && gext->gpu_ext.set_external_overlay) {
-        gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, nullptr, 0u);
+    if (g_d3d12_bridge_enabled.exchange(false, std::memory_order_acq_rel)) {
+        if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
+            gext && gext->gpu_ext.set_external_overlay) {
+            gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, nullptr, 0u);
+        }
+        wingvin_d3d12_shutdown();
     }
-    wingvin_d3d12_shutdown();
 #endif
     if (g_game_ui)
         vise::core::game_ui_set_pause_callbacks(*g_game_ui, nullptr, nullptr, nullptr, nullptr);
