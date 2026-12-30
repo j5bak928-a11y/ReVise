@@ -1,4 +1,4 @@
-# Packs ReVISE and WingVIn logs into one ZIP for a GitHub bug report, with the Windows user name and PC name taken out.
+﻿# Packs ReVISE and WingVIn logs into one ZIP for a GitHub bug report, with the Windows user name and PC name taken out.
 # Started by "Make bug report.bat". Needs no administrator, downloads nothing and changes nothing in WingVIn.
 #   -Folder <WingVIn folder> -Out <zip path> -Quiet   build the ZIP without questions
 param([string]$Folder, [string]$Out, [switch]$Quiet, [string]$UserName = $env:USERNAME, [string]$ProfileDir = $env:USERPROFILE, [string]$PcName = $env:COMPUTERNAME)
@@ -191,11 +191,13 @@ try {
         }
     } finally { $zip.Dispose() }
 
+    $issueUrl = 'https://github.com/j5bak928-a11y/ReVise/issues/new?template=bug_report.yml'
     if ($Quiet) {
         Write-Host "REPORT $Out"
     } else {
         try { Start-Process 'explorer.exe' -ArgumentList "/select,`"$Out`"" } catch {}
-        [void](Show-Text "Your bug report ZIP is ready:`n$Out`n`nYour Windows user name and PC name were taken out of the logs.`nDrag this ZIP into your bug report on GitHub:`nhttps://github.com/j5bak928-a11y/ReVise/issues/new/choose")
+        try { Start-Process $issueUrl } catch {}
+        [void](Show-Text "Your bug report ZIP is ready:`n$Out`n`nYour Windows user name and PC name were taken out of the logs.`nThe GitHub bug report page has been opened in your browser — drag this ZIP into the form.")
     }
     exit 0
 } catch {
