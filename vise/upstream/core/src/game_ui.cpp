@@ -7263,6 +7263,10 @@ void phone_sync_save_session(GameUiRuntime& runtime) noexcept
     runtime.phone_nav_paused.store(false, std::memory_order_release);
     runtime.phone_nav_paused_home.store(0u, std::memory_order_release);
     runtime.phone_nav_paused_app.store(0u, std::memory_order_release);
+    runtime.phone_nav_paused_since_ms.store(0u, std::memory_order_release);
+    runtime.phone_nav_paused_accepted.store(false, std::memory_order_release);
+    runtime.phone_nav_paused_timed_out.store(false, std::memory_order_release);
+    runtime.phone_nav_arm_focus.store(false, std::memory_order_release);
     runtime.phone_column_turn.store(0u, std::memory_order_release);
     runtime.phone_focus = {};
     runtime.phone_accept = {};
@@ -7490,6 +7494,7 @@ void phone_unregister_checked(void* user)
             return;
         }
     }
+    call.runtime->phone_nav_arm_focus.store(false, std::memory_order_release);
     phone_lifecycle_on_home_unregister(*call.runtime);
     phone_labels_forget();
     std::lock_guard<std::mutex> guard(call.runtime->phone_mutex);
@@ -8640,12 +8645,16 @@ void phone_queue_launch(GameUiRuntime::PhoneApp& app) noexcept
 // launch opened: its own release ends the hold even with nothing claimed. Set
 // under phone_nav_hold_mutex, which a check of whose hold it is keeps until its
 // clear is done.
-void phone_nav_hold(GameUiRuntime& runtime, uint64_t home, uint32_t app_id) noexcept
+void phone_nav_hold(GameUiRuntime& runtime, uint64_t home, uint32_t app_id,
+                    bool accepted = true) noexcept
 {
     std::lock_guard<std::mutex> guard(runtime.phone_nav_hold_mutex);
     runtime.phone_nav_hold_serial.fetch_add(1u, std::memory_order_acq_rel);
     runtime.phone_nav_paused_app.store(app_id, std::memory_order_release);
     runtime.phone_nav_paused_home.store(home, std::memory_order_release);
+    runtime.phone_nav_paused_since_ms.store(phone_now_ms(), std::memory_order_release);
+    runtime.phone_nav_paused_accepted.store(accepted, std::memory_order_release);
+    runtime.phone_nav_paused_timed_out.store(false, std::memory_order_release);
     runtime.phone_nav_paused.store(true, std::memory_order_release);
 }
 
@@ -8698,11 +8707,11 @@ void phone_event_checked(void* user)
         bool advance_page = false;
         {
             std::lock_guard<std::mutex> guard(runtime.phone_mutex);
-            phone_nav_hold(runtime, home, runtime.phone_focus.id);
             const bool repeat = runtime.phone_accept.record == call.event &&
                                 runtime.phone_accept.app_id == runtime.phone_focus.id;
             if (runtime.phone_focus.id == phone_pager_app_id && runtime.phone_pages.paged &&
                 runtime.phone_pages.page_count >= 2u) {
+                phone_nav_hold(runtime, home, runtime.phone_focus.id, true);
                 if (!repeat) {
                     next_page =
                         (runtime.phone_pages.page_index + 1u) % runtime.phone_pages.page_count;
@@ -8724,10 +8733,12 @@ void phone_event_checked(void* user)
                             app.pending_launches == 0u) {
                             phone_queue_launch(app);
                             runtime.phone_accept = {call.event, app.id, event[1]};
+                            phone_nav_hold(runtime, home, app.id, runtime.phone_focus.clone);
                         }
                         return;
                     }
                 }
+                phone_nav_hold(runtime, home, runtime.phone_focus.id, true);
                 runtime.phone_accept = {};
                 return;
             }
@@ -8758,8 +8769,11 @@ void phone_event_checked(void* user)
 
     if (type != phone_event_focus_lost && type != phone_event_focus)
         return;
-    if (type == phone_event_focus)
+    if (type == phone_event_focus) {
+        std::lock_guard<std::mutex> hold(runtime.phone_nav_hold_mutex);
         runtime.phone_nav_paused.store(false, std::memory_order_release);
+        runtime.phone_nav_paused_timed_out.store(false, std::memory_order_release);
+    }
 
     // Some transitions deliver the next focus before the loss. Advance
     // exactly once, and ignore a repeated focus or a stale loss.
@@ -9464,6 +9478,9 @@ constexpr uint32_t phone_grid_columns = 4u;
 constexpr uint32_t phone_turn_focus_wait_ticks = 30u;
 // Ticks from the key up to the page turn (the turn comes on the last).
 constexpr uint32_t phone_turn_release_ticks = 5u;
+// Maximum time a launch hold stays latched without an active overlay claim,
+// so a dropped launch in any mod never freezes home-screen paging permanently.
+constexpr uint64_t phone_nav_hold_timeout_ms = 1500u;
 // How long a key turn's column waits for the view's focus reset after the
 // refill (it comes within a frame or two).
 constexpr uint64_t phone_column_wait_ms = 1000u;
@@ -10232,38 +10249,82 @@ void phone_nav_tick(GameUiRuntime& runtime) noexcept
             nav.focus_wait = 0u;
             nav.column_target = -1;
             runtime.phone_column_turn.store(0u, std::memory_order_release);
+            runtime.phone_column_landed.store(0u, std::memory_order_release);
+            if (home == 0u || slot >= 0) {
+                runtime.phone_nav_arm_focus.store(false, std::memory_order_release);
+            }
             // A hold left from another home goes. One a launch made on this home stays:
             // a script can open an app before this first tick meets the home.
             {
                 std::lock_guard<std::mutex> hold(runtime.phone_nav_hold_mutex);
-                if (runtime.phone_nav_paused_home.load(std::memory_order_acquire) != home)
+                if (runtime.phone_nav_paused_home.load(std::memory_order_acquire) != home) {
                     runtime.phone_nav_paused.store(false, std::memory_order_release);
+                    runtime.phone_nav_paused_timed_out.store(false, std::memory_order_release);
+                }
             }
             return;
         }
     }
-    const bool blocked = home == 0u || overlay ||
-                         runtime.phone_nav_paused.load(std::memory_order_acquire) ||
-                         !runtime.phone_ready.load(std::memory_order_acquire) ||
-                         runtime.phone_disabled.load(std::memory_order_acquire) ||
+    // Auto-expire an unaccepted launch hold if the app never polls it (e.g. dropped
+    // launch in a mod) and no overlay became active, so home-screen paging can never
+    // freeze permanently. Accepted launches keep their hold until focus changes or
+    // the app releases with overlay_set(id, false).
+    bool nav_paused = runtime.phone_nav_paused.load(std::memory_order_acquire);
+    if (nav_paused && !overlay &&
+        !runtime.phone_nav_paused_accepted.load(std::memory_order_acquire)) {
+        const uint64_t since = runtime.phone_nav_paused_since_ms.load(std::memory_order_acquire);
+        const uint64_t now = phone_now_ms();
+        if (since != 0u && now >= since && now - since >= phone_nav_hold_timeout_ms) {
+            std::lock_guard<std::mutex> hold(runtime.phone_nav_hold_mutex);
+            if (runtime.phone_nav_paused.load(std::memory_order_acquire) &&
+                !runtime.phone_nav_paused_accepted.load(std::memory_order_acquire) &&
+                runtime.phone_nav_paused_since_ms.load(std::memory_order_acquire) == since) {
+                runtime.phone_nav_paused.store(false, std::memory_order_release);
+                runtime.phone_nav_paused_timed_out.store(true, std::memory_order_release);
+                nav_paused = false;
+            }
+        }
+    }
+    const bool phone_inactive = home == 0u ||
+                                !runtime.phone_ready.load(std::memory_order_acquire) ||
+                                runtime.phone_disabled.load(std::memory_order_acquire);
+    const bool blocked = phone_inactive || overlay || nav_paused ||
                          runtime.phone_fill_active.load(std::memory_order_acquire);
 
-    // No focus event after a turn: the view's focus is on the tile its reset
-    // put it on all the same (the first, or the column's), and the keys have
-    // to go on working from there.
+    if (phone_inactive || slot >= 0) {
+        runtime.phone_nav_arm_focus.store(false, std::memory_order_release);
+    } else if (!blocked &&
+               runtime.phone_nav_arm_focus.exchange(false, std::memory_order_acq_rel)) {
+        nav.last_slot = -1;
+        nav.focus_wait = phone_turn_focus_wait_ticks;
+    }
+
+    // No focus event after a turn or initial fill: the view's focus is on the
+    // tile its reset put it on all the same (the first, or the column's), and
+    // the keys have to go on working from there.
     if (nav.focus_wait > 0u) {
-        if (slot >= 0 || blocked)
+        if (slot >= 0 || phone_inactive) {
             nav.focus_wait = 0u;
-        else if (--nav.focus_wait == 0u) {
+        } else if (blocked) {
+            // A transient block (launch hold, overlay, or fill) pauses the countdown;
+            // re-arm focus recovery so it resumes once navigation unblocks.
+            nav.focus_wait = 0u;
+            runtime.phone_nav_arm_focus.store(true, std::memory_order_release);
+        } else if (--nav.focus_wait == 0u) {
             struct LandedTile {
                 GameUiRuntime& runtime;
                 uint64_t home;
                 uint32_t slot;
+                bool inputs_ready = false;
                 bool taken = false;
             } landed{runtime, home, phone_column_landed_slot(runtime)};
             const auto guarded = invoke_guarded(
                 [](void* user) {
                     auto& f = *static_cast<LandedTile*>(user);
+                    uint8_t inputs = 0u;
+                    if (!phone_read(f.home + phone_field_enable_inputs, inputs) || inputs != 1u)
+                        return;
+                    f.inputs_ready = true;
                     f.taken = phone_focus_tile(f.runtime, f.home, f.slot);
                 },
                 &landed);
@@ -10271,22 +10332,27 @@ void phone_nav_tick(GameUiRuntime& runtime) noexcept
                 disable_phone(runtime, "game ui phone: the focus after a page turn faulted");
                 return;
             }
-            char line[160] = {};
-            if (!landed.taken)
-                std::snprintf(line, sizeof(line),
-                              "game ui phone: no focus event after the page turn, and no tile %u "
-                              "to take",
-                              landed.slot);
-            else if (landed.slot == 0u)
-                std::snprintf(line, sizeof(line),
-                              "game ui phone: no focus event after the page turn; the first tile "
-                              "is taken as focused");
-            else
-                std::snprintf(line, sizeof(line),
-                              "game ui phone: no focus event after the page turn; tile %u (the "
-                              "column's) is taken as focused",
-                              landed.slot);
-            report(runtime, line);
+            if (!landed.inputs_ready) {
+                // Home inputs are not enabled yet (e.g. handset raise animation); retry shortly.
+                nav.focus_wait = 5u;
+            } else {
+                char line[160] = {};
+                if (!landed.taken)
+                    std::snprintf(line, sizeof(line),
+                                  "game ui phone: no focus event after the page turn, and no tile %u "
+                                  "to take",
+                                  landed.slot);
+                else if (landed.slot == 0u)
+                    std::snprintf(line, sizeof(line),
+                                  "game ui phone: no focus event after the page turn; the first tile "
+                                  "is taken as focused");
+                else
+                    std::snprintf(line, sizeof(line),
+                                  "game ui phone: no focus event after the page turn; tile %u (the "
+                                  "column's) is taken as focused",
+                                  landed.slot);
+                report(runtime, line);
+            }
         }
     }
 
@@ -10444,6 +10510,17 @@ bool flush_phone_apps(GameUiRuntime& runtime, uint64_t home) noexcept
         read_phone_grid_bounds(runtime, home, final_grid) ? final_grid.room : grid.room;
     phone_commit_page_state(runtime, plan, landed_visible, stock_count, final_room, allocated_slots,
                             pager_icon_key);
+    {
+        bool missing_focus = false;
+        {
+            std::lock_guard<std::mutex> guard(runtime.phone_lifecycle_mutex);
+            missing_focus = runtime.phone_lifecycle.focused_slot < 0;
+        }
+        if (missing_focus) {
+            runtime.phone_column_landed.store(0u, std::memory_order_release);
+            runtime.phone_nav_arm_focus.store(true, std::memory_order_release);
+        }
+    }
     if (plan.paged && !plan.cycling && landed_visible == plan.layout.custom &&
         final_grid.count == plan.layout.total()) {
         char line[200] = {};
@@ -13925,6 +14002,18 @@ vise_status_t VISE_CALL api_phone_app_poll(void* ctx, uint32_t id, uint32_t* out
             if (app.pending_launches != 0u) {
                 --app.pending_launches;
                 *out = id;
+                std::lock_guard<std::mutex> hold(runtime->phone_nav_hold_mutex);
+                if (runtime->phone_nav_paused_app.load(std::memory_order_acquire) == id) {
+                    if (runtime->phone_nav_paused.load(std::memory_order_acquire)) {
+                        runtime->phone_nav_paused_accepted.store(true, std::memory_order_release);
+                    } else if (runtime->phone_nav_paused_timed_out.load(std::memory_order_acquire) &&
+                               runtime->phone_nav_paused_home.load(std::memory_order_acquire) ==
+                                   runtime->phone_home.load(std::memory_order_acquire)) {
+                        runtime->phone_nav_paused_timed_out.store(false, std::memory_order_release);
+                        runtime->phone_nav_paused_accepted.store(true, std::memory_order_release);
+                        runtime->phone_nav_paused.store(true, std::memory_order_release);
+                    }
+                }
             }
             return VISE_OK;
         }
@@ -14321,8 +14410,8 @@ vise_status_t VISE_CALL api_phone_open_app(void* ctx, uint32_t id, const char* n
             return VISE_ERR_UNAVAILABLE;
         phone_queue_launch(app);
         // The app is open, as after a launch from its tile: the pages hold
-        // until the next focus or the app's release.
-        phone_nav_hold(runtime, runtime.phone_home.load(std::memory_order_acquire), app.id);
+        // until the next focus or the app's release (or auto-expire if never polled).
+        phone_nav_hold(runtime, runtime.phone_home.load(std::memory_order_acquire), app.id, false);
         return VISE_OK;
     }
     // A stock launch depends on the script's focused controller.
@@ -14812,8 +14901,10 @@ vise_status_t VISE_CALL api_phone_overlay_set(
         // phone_nav_hold_mutex, so a launch the script makes meanwhile keeps its hold.
         if (token != 0u) {
             std::lock_guard<std::mutex> hold(runtime->phone_nav_hold_mutex);
-            if (token == runtime->phone_nav_paused_app.load(std::memory_order_acquire))
+            if (token == runtime->phone_nav_paused_app.load(std::memory_order_acquire)) {
                 runtime->phone_nav_paused.store(false, std::memory_order_release);
+                runtime->phone_nav_paused_timed_out.store(false, std::memory_order_release);
+            }
         }
         return VISE_OK;
     }
@@ -14828,8 +14919,10 @@ vise_status_t VISE_CALL api_phone_overlay_set(
     // its own screen sends no focus event when it closes. A launch made while
     // the screen was up (an app it opened) keeps its hold.
     std::lock_guard<std::mutex> hold(runtime->phone_nav_hold_mutex);
-    if (runtime->phone_nav_hold_serial.load(std::memory_order_acquire) == claimed_at)
+    if (runtime->phone_nav_hold_serial.load(std::memory_order_acquire) == claimed_at) {
         runtime->phone_nav_paused.store(false, std::memory_order_release);
+        runtime->phone_nav_paused_timed_out.store(false, std::memory_order_release);
+    }
     return VISE_OK;
 }
 
@@ -22456,6 +22549,10 @@ void game_ui_set_phone_ready(GameUiRuntime& runtime, bool hooks_installed) noexc
     game_ui_clear_phone_reminders(runtime);
     runtime.phone_grid_offset.store(phone_field_grid, std::memory_order_release);
     runtime.phone_grid_offset_locked.store(false, std::memory_order_release);
+    runtime.phone_nav_paused_since_ms.store(0u, std::memory_order_release);
+    runtime.phone_nav_paused_accepted.store(false, std::memory_order_release);
+    runtime.phone_nav_paused_timed_out.store(false, std::memory_order_release);
+    runtime.phone_nav_arm_focus.store(false, std::memory_order_release);
     phone_labels_forget();
     runtime.phone_contacts_obj.store(0u, std::memory_order_release);
     runtime.phone_messenger_obj.store(0u, std::memory_order_release);
@@ -27321,6 +27418,10 @@ bool init_game_ui(
     game_ui_clear_phone_reminders(runtime);
     runtime.phone_grid_offset.store(phone_field_grid, std::memory_order_release);
     runtime.phone_grid_offset_locked.store(false, std::memory_order_release);
+    runtime.phone_nav_paused_since_ms.store(0u, std::memory_order_release);
+    runtime.phone_nav_paused_accepted.store(false, std::memory_order_release);
+    runtime.phone_nav_paused_timed_out.store(false, std::memory_order_release);
+    runtime.phone_nav_arm_focus.store(false, std::memory_order_release);
     phone_labels_forget();
     runtime.phone_contacts_obj.store(0u, std::memory_order_release);
     runtime.phone_messenger_obj.store(0u, std::memory_order_release);
