@@ -9758,6 +9758,38 @@ void Trainer::clear_all_row_key_bindings() {
     on_row_key_bindings_changed();
 }
 
+std::vector<StartupToggle> Trainer::startup_toggles() const {
+    std::lock_guard<std::mutex> lk(state_mutex_);
+    return startup_toggles_;
+}
+
+bool Trainer::is_startup_pinned(std::string_view row_id) const {
+    std::lock_guard<std::mutex> lk(state_mutex_);
+    return std::any_of(startup_toggles_.begin(), startup_toggles_.end(),
+                       [&](const StartupToggle& t) { return t.row_id == row_id; });
+}
+
+void Trainer::toggle_startup_pin(const StartupToggle& row) {
+    enum class Result { Pinned, Unpinned, Full } result = Result::Pinned;
+    {
+        std::lock_guard<std::mutex> lk(state_mutex_);
+        if (std::erase_if(startup_toggles_,
+                          [&](const StartupToggle& t) { return t.row_id == row.row_id; }) != 0u) {
+            result = Result::Unpinned;
+        } else if (startup_toggles_.size() >= kMaxStartupToggles) {
+            result = Result::Full;
+        } else {
+            startup_toggles_.push_back(row);
+        }
+    }
+    if (result == Result::Full) {
+        notify("No more than 64 toggles can be ON by default");
+        return;
+    }
+    maybe_auto_save_profile();
+    notify(tr(row.label) + (result == Result::Pinned ? ": ON by default" : ": no longer ON by default"));
+}
+
 vise_status_t Trainer::get_row_toggle_state(std::string_view row_id, bool& out_enabled) {
     out_enabled = false;
     if (!is_valid_row_id(row_id)) {
@@ -10068,8 +10100,9 @@ void Trainer::poll_quick_hotkeys() {
     auto is_raw_down = [](int vk) noexcept -> bool {
         return key_down(vk);
     };
-    auto is_menu_nav_numpad = [](int vk) noexcept -> bool {
-        return vk == 0x60 || vk == 0x62 || vk == 0x64 || // VK_NUMPAD0, VK_NUMPAD2, VK_NUMPAD4
+    auto is_menu_nav_key = [](int vk) noexcept -> bool {
+        return vk == 0x76 || // VK_F7, secondary: pin, favorite, remove
+               vk == 0x60 || vk == 0x62 || vk == 0x64 || // VK_NUMPAD0, VK_NUMPAD2, VK_NUMPAD4
                vk == 0x65 || vk == 0x66 || vk == 0x68;   // VK_NUMPAD5, VK_NUMPAD6, VK_NUMPAD8
     };
 
@@ -10079,11 +10112,11 @@ void Trainer::poll_quick_hotkeys() {
     const bool raw_hl = is_raw_down(hk.heal_vk);
     const bool raw_fp = is_raw_down(hk.firstperson_vk);
 
-    const bool block_nc = menu_open && is_menu_nav_numpad(hk.noclip_vk);
-    const bool block_fc = menu_open && is_menu_nav_numpad(hk.freecam_vk);
-    const bool block_wp = menu_open && is_menu_nav_numpad(hk.waypoint_tp_vk);
-    const bool block_hl = menu_open && is_menu_nav_numpad(hk.heal_vk);
-    const bool block_fp = menu_open && is_menu_nav_numpad(hk.firstperson_vk);
+    const bool block_nc = menu_open && is_menu_nav_key(hk.noclip_vk);
+    const bool block_fc = menu_open && is_menu_nav_key(hk.freecam_vk);
+    const bool block_wp = menu_open && is_menu_nav_key(hk.waypoint_tp_vk);
+    const bool block_hl = menu_open && is_menu_nav_key(hk.heal_vk);
+    const bool block_fp = menu_open && is_menu_nav_key(hk.firstperson_vk);
 
     if (block_nc) prev_hk_noclip_down_ = raw_nc;
     if (block_fc) prev_hk_freecam_down_ = raw_fc;
@@ -11298,6 +11331,7 @@ MenuProfileData Trainer::capture_profile_locked() const {
     prof.prefs = sanitize_trainer_prefs(prof.prefs);
     prof.bookmarks = settings_store_.bookmarks();
     prof.row_bindings = row_bindings_;
+    prof.startup_toggles = startup_toggles_;
     return prof;
 }
 
@@ -11505,6 +11539,7 @@ MenuSettings Trainer::load_settings() {
             criminal_.refresh_timer = 1.0;
         }
         row_bindings_ = sanitize_row_key_bindings(profile.row_bindings);
+        startup_toggles_ = profile.startup_toggles;
         settings_store_.set_path(loader.path());
         auto_save_enabled_ = true;
     }
@@ -11592,6 +11627,7 @@ void Trainer::reset_settings_to_defaults() {
         criminal_.lock_timer = 0.0;
         // Like bookmarks, the bound rows are kept; only the master switch goes back to Off.
         row_bindings_.enabled = false;
+        startup_toggles_.clear();
         settings_store_.reset_settings_to_defaults(true);
     }
     row_bindings_rev_.fetch_add(1u, std::memory_order_acq_rel);
@@ -20858,6 +20894,20 @@ MenuPage Trainer::build_settings_page() {
             reset_settings_to_defaults();
             notify("Settings reset to defaults");
         }));
+
+    // Last: the list grows, and the rows above belong to PERSISTENCE.
+    p.rows.push_back(make_section("ON BY DEFAULT"));
+    const auto startup = startup_toggles();
+    if (startup.empty()) {
+        p.rows.push_back(make_action("No Toggles ON by Default Yet",
+            "Highlight a toggle in the menu and press F7 (X / Square) to make it ON by default: switched on at every start.", {}));
+    }
+    for (const auto& t : startup) {
+        MenuRow row = make_action("Remove ON by default: " + (t.label.empty() ? t.row_id : t.label),
+            "ON by default: switched on at every start. Select to remove it from the list. Row id: " + t.row_id,
+            [this, t]() { toggle_startup_pin(t); });
+        p.rows.push_back(std::move(row));
+    }
 
     return p;
 }

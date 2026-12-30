@@ -282,6 +282,7 @@ struct MenuProfileData {
     TrainerPreferences prefs{};
     std::vector<CustomBookmark> bookmarks;
     RowKeyBindingSet row_bindings{}; // Off and empty by default (issue #219).
+    std::vector<StartupToggle> startup_toggles; // Toggle rows switched on once per launch.
 };
 
 [[nodiscard]] inline MenuSettings sanitize_menu_settings(MenuSettings s) {
@@ -1040,6 +1041,44 @@ inline void retarget_settings_filename_case(std::filesystem::path& file_path) {
     return out;
 }
 
+// "startup_toggles" member of vise-menu-settings.json:
+//   "startup_toggles": [ {"row": "self/super_jump", "label": "Super Jump"} ],
+[[nodiscard]] inline std::string serialize_startup_toggles_json(const std::vector<StartupToggle>& raw) {
+    const std::vector<StartupToggle> items = sanitize_startup_toggles(raw);
+    std::string out = "  \"startup_toggles\": [";
+    for (std::size_t i = 0u; i < items.size(); ++i) {
+        out += (i == 0u) ? "\n" : ",\n";
+        out += "    {\"row\": \"" + menu_settings_detail::escape_json(items[i].row_id) +
+               "\", \"label\": \"" + menu_settings_detail::escape_json(items[i].label) + "\"}";
+    }
+    out += items.empty() ? "],\n" : "\n  ],\n";
+    return out;
+}
+
+// Never fails: bad items are skipped. `arr` includes its brackets.
+[[nodiscard]] inline std::vector<StartupToggle> parse_startup_toggles_json(std::string_view arr) {
+    std::vector<StartupToggle> items;
+    std::size_t pos = 1u;
+    while (items.size() < kMaxStartupToggles * 2u) {
+        pos = arr.find('{', pos);
+        if (pos == std::string_view::npos) {
+            break;
+        }
+        const std::size_t close = menu_settings_detail::find_matching_delim(arr, pos, '{', '}');
+        if (close == std::string_view::npos) {
+            break;
+        }
+        const std::string_view item = arr.substr(pos, close - pos + 1u);
+        pos = close + 1u;
+        StartupToggle t{};
+        if (menu_settings_detail::find_json_string(item, "row", t.row_id)) {
+            (void)menu_settings_detail::find_json_string(item, "label", t.label);
+            items.push_back(std::move(t));
+        }
+    }
+    return sanitize_startup_toggles(std::move(items));
+}
+
 // Never fails: bad items are skipped, the rest is sanitised.
 [[nodiscard]] inline RowKeyBindingSet parse_row_key_bindings_json(std::string_view obj) {
     RowKeyBindingSet set{};
@@ -1136,6 +1175,7 @@ public:
         }
         profile.bookmarks = std::move(clean_bms);
         profile.row_bindings = sanitize_row_key_bindings(std::move(profile.row_bindings));
+        profile.startup_toggles = sanitize_startup_toggles(std::move(profile.startup_toggles));
         data_ = std::move(profile);
     }
 
@@ -1331,6 +1371,7 @@ public:
            << ui_buf
            << tuning_buf
            << serialize_row_key_bindings_json(data_.row_bindings)
+           << serialize_startup_toggles_json(data_.startup_toggles)
            << "  \"bookmarks\": [\n";
 
         const std::size_t count = std::min<std::size_t>(data_.bookmarks.size(), kMaxBookmarks);
@@ -1627,6 +1668,11 @@ public:
         if (menu_settings_detail::find_json_object(root, "row_key_bindings", rkb_obj)) {
             recognized = true;
             parsed.row_bindings = parse_row_key_bindings_json(rkb_obj);
+        }
+        std::string_view startup_arr;
+        if (menu_settings_detail::find_json_array(root, "startup_toggles", startup_arr)) {
+            recognized = true;
+            parsed.startup_toggles = parse_startup_toggles_json(startup_arr);
         }
 
         if (!recognized) {

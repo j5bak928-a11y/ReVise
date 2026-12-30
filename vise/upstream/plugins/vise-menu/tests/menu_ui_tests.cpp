@@ -14280,6 +14280,136 @@ void test_handling_submenu_and_i18n_ui_rendering() {
 void test_row_key_bindings_menu_ui() {
     using namespace vise_menu;
 
+    // --- Secondary on a toggle pins it; the row's own secondary action wins ---
+    for (const bool own_action : {false, true}) {
+        int own_runs = 0;
+        int flips = 0;
+        std::vector<std::string> pins;
+        MenuUi ui{};
+        ui.set_page_builder([&](const std::string& id) {
+            MenuPage p{};
+            p.id = id;
+            MenuRow t{};
+            t.kind = RowKind::Toggle;
+            t.label = "Super Jump";
+            t.on_toggle = [&](bool) { ++flips; };
+            if (own_action) {
+                t.on_secondary = [&]() { ++own_runs; };
+            }
+            p.rows.push_back(t);
+            return p;
+        });
+        CHECK(ui.startup_pin_hint().empty()); // no handler installed
+        ui.set_startup_pin_handler([&](const StartupToggle& t) { pins.push_back(t.row_id); },
+                                   [&](std::string_view id) { return !pins.empty() && pins.back() == id; });
+        MenuSettings cfg = ui.settings();
+        cfg.gamepad_enabled = true;
+        ui.set_settings(cfg);
+        CHECK(ui.startup_pin_hint() == (own_action ? "" : "F7 / X: Default ON / OFF"));
+        ui.set_active_gamepad_kind(GamepadKind::DualSense);
+        CHECK(ui.startup_pin_hint() == (own_action ? "" : "F7 / Square: Default ON / OFF"));
+        cfg.gamepad_enabled = false;
+        ui.set_settings(cfg);
+        ui.nav_secondary();
+        CHECK(ui.startup_pin_hint() == (own_action ? "" : "F7: Default ON / OFF"));
+        CHECK(flips == 0);
+        CHECK(own_runs == (own_action ? 1 : 0));
+        CHECK(pins.size() == (own_action ? 0u : 1u));
+        CHECK(own_action || pins[0] == "main/super_jump");
+    }
+
+    // --- Blocked rows are real toggles (a renamed label is noticed) and cannot be pinned ---
+    {
+        Trainer trainer{};
+        for (const std::string_view id : kStartupBlockedRows) {
+            MenuPage page = trainer.build_page(std::string(row_id_page(id)));
+            assign_menu_row_ids(page, row_id_page(id));
+            CHECK(std::any_of(page.rows.begin(), page.rows.end(),
+                              [&](const MenuRow& r) { return r.id == id && r.kind == RowKind::Toggle; }));
+        }
+        int pins = 0;
+        MenuUi ui{};
+        ui.set_page_builder([&](const std::string& id) {
+            MenuPage p{};
+            p.id = id;
+            MenuRow t{};
+            t.kind = RowKind::Toggle;
+            t.id = id + "/lock_game_input";
+            t.label = "Lock Game Input";
+            p.rows.push_back(t);
+            p.rows.push_back(make_submenu("Settings", "settings"));
+            return p;
+        });
+        ui.set_startup_pin_handler([&](const StartupToggle&) { ++pins; });
+        CHECK(!ui.startup_pin_hint().empty());
+        ui.nav_down();
+        CHECK(ui.startup_pin_hint().empty()); // not a toggle
+        ui.nav_select();
+        CHECK(ui.current_menu_id() == "settings" && ui.startup_pin_hint().empty());
+        ui.nav_secondary();
+        CHECK(pins == 0);
+    }
+
+    // --- The ON by default dot is drawn only while the row is pinned -----------------
+    {
+        IMGUI_CHECKVERSION();
+        ImGuiContext* ctx = ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.IniFilename = nullptr;
+        io.DisplaySize = ImVec2(1280.0f, 720.0f);
+        ImFont* font = io.Fonts->AddFontDefault();
+        unsigned char* pixels = nullptr;
+        int fw = 0;
+        int fh = 0;
+        io.Fonts->GetTexDataAsRGBA32(&pixels, &fw, &fh);
+        bool pinned = false;
+        MenuUi ui{};
+        ui.set_page_builder([](const std::string& id) {
+            MenuPage p{};
+            p.id = id;
+            MenuRow t{};
+            t.kind = RowKind::Toggle;
+            t.label = "Super Jump";
+            p.rows.push_back(t);
+            return p;
+        });
+        ui.set_startup_pin_handler([](const StartupToggle&) {}, [&](std::string_view) { return pinned; });
+        ui.set_open(true);
+        const auto vertices = [&] {
+            ImGui::NewFrame();
+            ImDrawList* dl = ImGui::GetBackgroundDrawList();
+            ui.render(dl, 1280.0f, 720.0f, font, font, font, HudState{}, 0.0f);
+            const int count = dl->VtxBuffer.Size;
+            ImGui::EndFrame();
+            return count;
+        };
+        const int plain = vertices();
+        CHECK(plain > 0 && vertices() == plain);
+        pinned = true;
+        CHECK(vertices() > plain);
+        pinned = false;
+        CHECK(vertices() == plain);
+        ImGui::DestroyContext(ctx);
+    }
+
+    // --- Settings: Save / Load / Reset stay under PERSISTENCE, the pins come last ---
+    {
+        Trainer trainer{};
+        trainer.toggle_startup_pin({"self/super_jump", "Super Jump"});
+        CHECK(trainer.is_startup_pinned("self/super_jump"));
+        const MenuPage page = trainer.build_page("settings");
+        std::string section;
+        std::string reset_section;
+        for (const auto& row : page.rows) {
+            if (row.kind == RowKind::SectionHeader) { section = row.label; }
+            if (row.label == "Reset Settings to Defaults") { reset_section = section; }
+        }
+        CHECK(reset_section == "PERSISTENCE" && section == "ON BY DEFAULT");
+        CHECK(page.rows.back().label == "Remove ON by default: Super Jump");
+        trainer.toggle_startup_pin({"self/super_jump", "Super Jump"});
+        CHECK(!trainer.is_startup_pinned("self/super_jump"));
+    }
+
     // --- MenuUi: ids, capture, run by id -----------------------------------
     {
         bool god = false;

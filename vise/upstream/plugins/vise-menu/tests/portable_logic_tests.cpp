@@ -4381,6 +4381,117 @@ void test_relationship_logic() {
     }
 }
 
+// Startup toggles (ON by default): persistence, blocked rows, one-time apply, toasts.
+void test_startup_toggles_portable() {
+    using namespace vise_menu;
+    // JSON round trip, with a bad id and a duplicate dropped.
+    MenuProfileData prof{};
+    prof.startup_toggles = {{"self/super_jump", "Super \"Jump\""}, {"bad id", "x"},
+                            {"self/super_jump", "again"}, {"misc/pause_game", "Pause Game"},
+                            {"ext_my_mod/radar", "Radar"}};
+    MenuSettingsStore store;
+    store.set_data(prof);
+    MenuProfileData back{};
+    CHECK(MenuSettingsStore::parse_json(store.serialize_json(), back));
+    CHECK(back.startup_toggles.size() == 2u);
+    CHECK(back.startup_toggles[0].row_id == "self/super_jump");
+    CHECK(back.startup_toggles[0].label == "Super \"Jump\"");
+    CHECK(back.startup_toggles[1].row_id == "ext_my_mod/radar");
+    for (const char* id : {"settings/lock_game_input", "luau_scripts/a_luau", "self_training_jason/lock",
+                           "veh_extras/emergency_siren", "self/noclip", "camera/freecam", "bad id"}) {
+        CHECK(!is_startup_row_allowed(id));
+    }
+    for (const char* id : {"self/god_mode", "vehicle/seatbelt", "veh_handling/drift_mode", "ext_mod/x"}) {
+        CHECK(is_startup_row_allowed(id));
+    }
+    // A settings file from before this feature, and a wrong type.
+    MenuProfileData old{};
+    CHECK(MenuSettingsStore::parse_json("{\"ui\": {\"theme\": 1}}", old) && old.startup_toggles.empty());
+    CHECK(MenuSettingsStore::parse_json("{\"ui\": {\"theme\": 1}, \"startup_toggles\": 7}", old) &&
+          old.startup_toggles.empty());
+
+    // Not ready: nothing. Ready: after the delay, once; a late row is retried.
+    StartupToggleRunner run(back.startup_toggles);
+    int jump = 0, radar = 0;
+    bool radar_exists = false;
+    auto apply = [&](const std::string& id) {
+        if (id == "self/super_jump") { ++jump; return true; }
+        ++radar;
+        return radar_exists;
+    };
+    CHECK(run.poll(false, 0.0, apply).empty() && jump == 0);
+    (void)run.poll(true, 10.0, apply);
+    (void)run.poll(true, 14.9, apply);
+    CHECK(jump == 0);
+    (void)run.poll(false, 14.95, apply); // stalled: the delay starts over
+    (void)run.poll(true, 15.0, apply);
+    (void)run.poll(true, 19.9, apply);
+    CHECK(jump == 0);
+    (void)run.poll(true, 20.0, apply);
+    CHECK(jump == 1 && radar == 1 && !run.done());
+    radar_exists = true;
+    (void)run.poll(true, 20.5, apply);
+    CHECK(radar == 1);
+    (void)run.poll(true, 21.0, apply);
+    CHECK(jump == 1 && radar == 2 && run.done());
+    // A row that never appears is given up on and reported once.
+    StartupToggleRunner gone(std::vector<StartupToggle>{StartupToggle{"self/removed", "Removed"}});
+    auto never = [](const std::string&) { return false; };
+    CHECK(gone.poll(true, 0.0, never).empty());
+    CHECK(gone.poll(true, 59.0, never).empty());
+    CHECK(gone.poll(true, 60.0, never).size() == 1u && gone.done());
+
+    // Several rows given up on at once share one toast.
+    const auto same = [](const std::string& s) { return s; };
+    CHECK(describe_missing_startup_toggles({}, same).empty());
+    CHECK(describe_missing_startup_toggles({{"ext_a/radar", "Radar"}}, same) == "Radar");
+    CHECK(describe_missing_startup_toggles({{"ext_a/radar", ""}, {"ext_a/b", "B"}, {"ext_a/c", "C"}}, same) ==
+          "ext_a/radar (+2)");
+
+    // Extension rows share a one-command mailbox: one at a time, built-in rows all at
+    // once, and a missing extension row does not use up the turn.
+    std::vector<std::string> ran;
+    auto record = [&](const std::string& id) {
+        if (id == "ext_a/missing") { return false; }
+        ran.push_back(id);
+        return true;
+    };
+    StartupToggleRunner mixed(std::vector<StartupToggle>{
+        {"ext_a/missing", ""}, {"ext_a/one", ""}, {"self/super_jump", ""},
+        {"extensions/two", ""}, {"self/god_mode", ""}});
+    (void)mixed.poll(true, 0.0, record);
+    (void)mixed.poll(true, 5.0, record);
+    CHECK((ran == std::vector<std::string>{"ext_a/one", "self/super_jump", "self/god_mode"}));
+    // Two rows queued within the 2 s stall limit could run in one script tick after a hitch.
+    (void)mixed.poll(true, 6.0, record);
+    (void)mixed.poll(true, 7.4, record);
+    CHECK(ran.size() == 3u);
+    (void)mixed.poll(true, 8.5, record);
+    CHECK(ran.size() == 4u && ran.back() == "extensions/two" && !mixed.done());
+
+    // A full list of extension rows takes longer than the give-up time; none is dropped.
+    std::vector<StartupToggle> many;
+    for (std::size_t i = 0u; i < kMaxStartupToggles; ++i) {
+        many.push_back({"ext_mod/t" + std::to_string(i), ""});
+    }
+    StartupToggleRunner queue(many);
+    ran.clear();
+    (void)queue.poll(true, 0.0, record);
+    for (std::size_t i = 0u; i < kMaxStartupToggles; ++i) {
+        CHECK(!queue.done());
+        CHECK(queue.poll(true, 5.0 + static_cast<double>(i) * kStartupToggleExtensionGapSec, record).empty());
+        CHECK(ran.size() == i + 1u);
+    }
+    CHECK(queue.done());
+
+    // Pin toasts are composed with the row's label and still translated.
+    const auto& i18n = global_menu_i18n();
+    for (const std::string toast : {"Super Jump: ON by default", "Super Jump: no longer ON by default"}) {
+        const std::string zh = i18n.translate_in("zh-CN", toast);
+        CHECK(zh != toast && zh.find("default") == std::string::npos);
+    }
+}
+
 // Row key bindings (issue #219): ids, chords, conflicts, firing, capture, persistence.
 void test_row_key_bindings_portable() {
     using namespace vise_menu;
@@ -6669,6 +6780,7 @@ int main() {
     test_criminal_profile();
     test_relationship_logic();
     test_row_key_bindings_portable();
+    test_startup_toggles_portable();
     test_menu_banner_geometry_and_theme_colors();
     test_menu_chrome_studio();
     test_vehicle_tracker_strip_logic();

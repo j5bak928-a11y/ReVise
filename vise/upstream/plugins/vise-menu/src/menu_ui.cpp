@@ -39,6 +39,7 @@ struct ThemePalette {
     ImU32 header_bl;
     ImU32 header_br;
     ImU32 accent;
+    ImU32 accent_sel; // Darker accent, readable on the light selected row.
     ImU32 accent_dim;
     ImU32 footer_bg;
     ImU32 toggle_on;
@@ -57,6 +58,7 @@ ThemePalette palette_for(int theme_id) noexcept {
     p.header_bl = imu(s.header_bl);
     p.header_br = imu(s.header_br);
     p.accent = imu(s.accent);
+    p.accent_sel = imu(banner::mix(s.accent, banner::Rgba{0, 0, 0, 255}, 0.40f));
     p.accent_dim = imu(s.accent_dim);
     p.footer_bg = imu(s.footer_bg);
     p.toggle_on = imu(s.toggle_on);
@@ -3405,6 +3407,21 @@ void MenuUi::nav_select() {
     }
 }
 
+bool MenuUi::can_pin_row(const MenuRow& row) const {
+    return startup_pin_handler_ && !row.on_secondary && row.kind == RowKind::Toggle &&
+           active_page_.bindable && is_startup_row_allowed(row.id);
+}
+
+std::string MenuUi::startup_pin_hint() const {
+    const MenuRow* row = selected_row();
+    if (text_input_active_ || row == nullptr || !can_pin_row(*row)) {
+        return {};
+    }
+    const char* key = !settings_.gamepad_enabled ? "F7: "
+        : is_playstation_gamepad(active_gamepad_kind()) ? "F7 / Square: " : "F7 / X: ";
+    return global_menu_i18n().translate(key) + global_menu_i18n().translate("Default ON / OFF");
+}
+
 void MenuUi::nav_secondary() {
     if (text_input_active_) {
         return;
@@ -3417,6 +3434,14 @@ void MenuUi::nav_secondary() {
     const MenuRow row = active_page_.rows[static_cast<std::size_t>(raw_idx)];
     if (row.on_secondary) {
         invoke_row_callback(row.on_secondary);
+        emit_feedback(MenuSoundEvent::Favorite);
+        ensure_page_loaded(true);
+    } else if (can_pin_row(row)) {
+        StartupToggle pin{row.id, row.label};
+        if (auto fresh = find_row_by_id(pin.row_id)) {
+            pin.label = fresh->label; // English, whatever the menu language
+        }
+        startup_pin_handler_(pin);
         emit_feedback(MenuSoundEvent::Favorite);
         ensure_page_loaded(true);
     }
@@ -3884,6 +3909,9 @@ void MenuUi::render(ImDrawList* dl, float screen_w, float screen_h,
 
                 // Determine right-hand reserved width so label never overlaps right control.
                 float right_reserve = 12.0f * ui_scale + scroll_reserve;
+                // A dot marks a toggle that is switched on at every start.
+                const bool default_on = can_pin_row(row) && startup_is_pinned_ && startup_is_pinned_(row.id);
+                const float default_dot_w = default_on ? 11.0f * text_scale : 0.0f;
                 std::string value_str;
                 switch (row.kind) {
                     case RowKind::Submenu:
@@ -3893,7 +3921,7 @@ void MenuUi::render(ImDrawList* dl, float screen_w, float screen_h,
                         }
                         break;
                     case RowKind::Toggle:
-                        right_reserve = 52.0f * text_scale + scroll_reserve;
+                        right_reserve = 52.0f * text_scale + default_dot_w + scroll_reserve;
                         if (!row.right_text.empty()) {
                             right_reserve += measure_utf8_text(f_body, body_size * 0.86f, row.right_text.c_str(), 0.0f, fb).x + 10.0f * ui_scale;
                         }
@@ -3970,19 +3998,24 @@ void MenuUi::render(ImDrawList* dl, float screen_w, float screen_h,
                         draw_double_chevron_right(dl, right_edge, rcy, 10.0f * ui_scale, chev_col);
                         break;
                     }
-                    case RowKind::Toggle:
+                    case RowKind::Toggle: {
+                        const float pill_w_est = std::clamp(body_size * 2.55f, 38.0f * text_scale, 48.0f * text_scale);
+                        if (default_on) {
+                            dl->AddCircleFilled(ImVec2(right_edge - pill_w_est - 6.0f * text_scale, rcy), 3.0f * text_scale,
+                                                is_sel ? pal.accent_sel : pal.accent);
+                        }
                         if (!row.right_text.empty()) {
                             const float rsz_font = body_size * 0.86f;
                             const ImVec2 rsz = measure_utf8_text(f_body, rsz_font, row.right_text.c_str(), 0.0f, fb);
                             const ImU32 rcol = is_sel ? IM_COL32(42, 52, 68, 225) : IM_COL32(158, 174, 198, 215);
-                            const float pill_w_est = std::clamp(body_size * 2.55f, 38.0f * text_scale, 48.0f * text_scale);
                             draw_utf8_text(dl, f_body, rsz_font,
-                                           ImVec2(snap_px(right_edge - pill_w_est - 8.0f * ui_scale - rsz.x),
+                                           ImVec2(snap_px(right_edge - pill_w_est - default_dot_w - 8.0f * ui_scale - rsz.x),
                                                   snap_px(rcy - rsz.y * 0.5f)),
                                            rcol, row.right_text.c_str(), 0.0f, fb);
                         }
                         draw_toggle_pill(dl, f_bold, body_size, right_edge, rcy, row.bool_val, is_sel, pal, text_scale, fb);
                         break;
+                    }
                     case RowKind::IntSlider:
                     case RowKind::FloatSlider:
                     case RowKind::Choice:
@@ -4103,6 +4136,9 @@ void MenuUi::render(ImDrawList* dl, float screen_w, float screen_h,
         std::string desc_text;
         if (const MenuRow* sel = selected_row()) {
             desc_text = sel->description;
+        }
+        if (const std::string pin_hint = startup_pin_hint(); !pin_hint.empty()) {
+            desc_text += (desc_text.empty() ? "" : "\n") + pin_hint;
         }
         std::string desc_scratch;
         const char* desc_cstr = desc_text.empty() ? "" : resolve_display_text(desc_text, f_body, desc_scratch);

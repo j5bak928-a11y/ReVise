@@ -1539,6 +1539,12 @@ std::string zh_menu_fields(std::string_view key) {
     if (auto x = between("", ": Strength, Cardio, and Focus set to level 4"); !x.empty()) {
         return tr(x) + "：力量、体能与专注均已设为 4 级";
     }
+    if (auto x = between("", ": ON by default"); !x.empty()) {
+        return tr(x) + "：默认开启";
+    }
+    if (auto x = between("", ": no longer ON by default"); !x.empty()) {
+        return tr(x) + "：不再默认开启";
+    }
     if (auto x = between("", ": training is already maxed out"); !x.empty()) {
         return tr(x) + "：训练等级已全部满级";
     }
@@ -1598,6 +1604,9 @@ std::string zh_menu_fields(std::string_view key) {
     static constexpr std::pair<V, V> extra_prefixes[] = {
         {"Key binding removed: ", "已移除按键绑定："},
         {"Key binding unavailable: ", "按键绑定不可用："},
+        {"ON by default toggle unavailable: ", "默认开启的开关不可用："},
+        {"Remove ON by default: ", "取消默认开启："},
+        {"ON by default: switched on at every start. Select to remove it from the list. Row id: ", "默认开启：每次启动时自动开启。选择即可从列表中移除。选项 ID："},
         {"Not bound: ", "未绑定按键："},
         {"Saved vehicle: ", "已保存载具："},
         {"Deleted garage vehicle: ", "已删除车库载具："},

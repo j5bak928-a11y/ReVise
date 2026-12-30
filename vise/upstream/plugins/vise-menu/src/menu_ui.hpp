@@ -577,6 +577,17 @@ public:
     [[nodiscard]] bool is_key_capture_active() const noexcept { return key_capture_active_; }
     [[nodiscard]] KeyCaptureResult poll_row_binding_keys(const std::function<bool(int vk)>& key_down);
 
+    // Secondary (F7, X / Square) on a toggle row without a secondary action of
+    // its own hands that row to `handler`, which pins or unpins it as a startup toggle.
+    // A row for which `is_pinned` is true shows a dot next to ON / OFF.
+    void set_startup_pin_handler(std::function<void(const StartupToggle&)> handler,
+                                 std::function<bool(std::string_view)> is_pinned = {}) {
+        startup_pin_handler_ = std::move(handler);
+        startup_is_pinned_ = std::move(is_pinned);
+    }
+    // Explains Secondary on the highlighted row, translated. Empty when it cannot be pinned.
+    [[nodiscard]] std::string startup_pin_hint() const;
+
     // Builds the row's page fresh (English, ids assigned) and returns that row.
     // OVERLAY THREAD ONLY (same as run_row_by_id).
     [[nodiscard]] std::optional<MenuRow> find_row_by_id(std::string_view row_id);
@@ -619,6 +630,7 @@ private:
     void ensure_page_loaded(bool force = true);
     void rebuild_filtered_indices();
     [[nodiscard]] bool is_selectable(int index) const noexcept;
+    [[nodiscard]] bool can_pin_row(const MenuRow& row) const;
     void clamp_selection();
     void enter_submenu(const std::string& target_id);
     void step_row_horizontal(int delta);
@@ -654,6 +666,8 @@ private:
 
     bool key_capture_active_ = false;
     bool capture_trigger_was_down_ = false;
+    std::function<void(const StartupToggle&)> startup_pin_handler_;
+    std::function<bool(std::string_view)> startup_is_pinned_;
     std::string key_capture_row_id_;
     std::string key_capture_label_;   // English
     std::string key_capture_display_; // As shown (translated)
