@@ -12,7 +12,7 @@ $title = 'Add mod to ReVISE'
 . (Join-Path $PSScriptRoot 'add-mod-window.ps1')
 
 # VISE's own parts, which ReVISE has built in, and the start-up files of other loaders.
-$builtIn = 'vise-luau', 'vise-menu', 'vise-vfs', 'vise-textures', 'vise-console', 'vise-mnk', 'vise_core', 'ViceHook'
+$builtIn = 'vise-luau', 'vise-menu', 'vise-vfs', 'vise-textures', 'vise-console', 'vise-mnk', 'vise_core', 'ViceHook', 'ScriptHookVI'
 $loaders = 'version', 'dinput8', 'dxgi', 'winmm', 'xinput1_4', 'xinput1_3', 'd3d12', 'dsound'
 # Folders that other loaders use, and so do ZIPs of mods for them.
 $known = 'plugins', 'scripts', 'mods', 'packages', 'early', 'user-plugins', 'user-scripts'
@@ -146,6 +146,28 @@ function Find-Outfitters([string]$dir) {
     $files = @(Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue)
     if ($subs.Count -eq 1 -and $files.Count -eq 0 -and (Test-OutfittersRoot $subs[0].FullName)) { return $subs[0].FullName }
     return $null
+}
+
+function Test-LootGoblinRoot([string]$dir) {
+    return (Test-Path -LiteralPath (Join-Path $dir 'LootGoblinTracker.exe') -PathType Leaf) -and
+           (Test-Path -LiteralPath (Join-Path $dir 'plugin\build\auto_tracker.asi') -PathType Leaf)
+}
+
+function Find-LootGoblin([string]$dir) {
+    if (Test-LootGoblinRoot $dir) { return $dir }
+    $subs = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue)
+    $files = @(Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue)
+    if ($subs.Count -eq 1 -and $files.Count -eq 0 -and (Test-LootGoblinRoot $subs[0].FullName)) { return $subs[0].FullName }
+    return $null
+}
+
+function Add-LootGoblin($work, [string]$dir, [string]$mods, [string]$data) {
+    $plugin = Get-Item -LiteralPath (Join-Path $dir 'plugin\build\auto_tracker.asi') -Force
+    $target = Add-Library $work $plugin (Get-LibraryKind $plugin) $mods $data
+    Mark-SkippedTree $work $dir
+    if ($target) {
+        $work.Notes.Add('LootGoblin Tracker: added auto_tracker.asi. Unzip LootGoblinTracker-Portable in its own folder and run LootGoblinTracker.exe to open the map.')
+    }
 }
 
 function Set-ClipboardText([string]$text) {
@@ -556,7 +578,9 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
         $item = Get-Item -LiteralPath $path -Force
         if ($item.PSIsContainer) {
             $ows = Find-Outfitters $item.FullName
+            $lg = if (-not $ows) { Find-LootGoblin $item.FullName } else { $null }
             if ($ows) { Add-Outfitters $work $ows $false $item.Name $mods }
+            elseif ($lg) { Add-LootGoblin $work $lg $mods $data }
             else {
                 Add-Folder $work $item.FullName $mods $data
                 if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $item.FullName }
@@ -566,7 +590,9 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
             $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
             try { [IO.Compression.ZipFile]::ExtractToDirectory($item.FullName, $to) } catch { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
             $ows = Find-Outfitters $to
+            $lg = if (-not $ows) { Find-LootGoblin $to } else { $null }
             if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
+            elseif ($lg) { Add-LootGoblin $work $lg $mods $data }
             else {
                 Add-Folder $work $to $mods $data
                 if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $to }
@@ -577,7 +603,9 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
             if ($res -eq 'unsafe') { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
             if ($res -ne 'ok') { $work.Notes.Add("$($item.Name): cannot be unpacked here. Turn it into a ZIP and try again."); continue }
             $ows = Find-Outfitters $to
+            $lg = if (-not $ows) { Find-LootGoblin $to } else { $null }
             if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
+            elseif ($lg) { Add-LootGoblin $work $lg $mods $data }
             else {
                 Add-Folder $work $to $mods $data
                 if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $to }

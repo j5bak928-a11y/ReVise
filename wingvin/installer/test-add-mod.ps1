@@ -197,6 +197,27 @@ try {
     Put "$in\instonly\payload.bin" 'bin'
     $ioOut = Add "$in\instonly"
     Check 'named installer with no added mod files does not claim mod was added' ($ioOut -match 'has its own installer' -and $ioOut -notmatch 'already added the mod')
+    # ScriptHookVI.dll is skipped as built-in and never copied into early.
+    New-Item -ItemType Directory -Force -Path "$in\shvi-bundle" | Out-Null
+    [IO.File]::WriteAllBytes("$in\shvi-bundle\ScriptHookVI.dll", $pe)
+    [IO.File]::WriteAllBytes("$in\shvi-bundle\MyShviMod.asi", $shviPe)
+    $sbOut = Add "$in\shvi-bundle"
+    Check 'bundled ScriptHookVI.dll is skipped as built-in while its plugin installs' ((Test-Path -LiteralPath "$data\user-plugins\MyShviMod.asi") -and -not (Test-Path -LiteralPath "$data\early\ScriptHookVI.dll") -and $sbOut -match 'ScriptHookVI\.dll: not needed, ReVISE has it built in')
+    # LootGoblinTracker-Portable installs only auto_tracker.asi and never dumps runtime Python DLLs or extra adapters.
+    New-Item -ItemType Directory -Force -Path "$in\lg\LootGoblinTracker-Portable\plugin\build","$in\lg\LootGoblinTracker-Portable\plugin\vise","$in\lg\LootGoblinTracker-Portable\runtime\python","$in\lg\LootGoblinTracker-Portable\runtime\scripthook-vi\mods" | Out-Null
+    Put "$in\lg\LootGoblinTracker-Portable\LootGoblinTracker.exe" 'app-exe'
+    [IO.File]::WriteAllBytes("$in\lg\LootGoblinTracker-Portable\plugin\build\auto_tracker.asi", $shviPe)
+    [IO.File]::WriteAllBytes("$in\lg\LootGoblinTracker-Portable\plugin\build\LootGoblinPosition.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    Put "$in\lg\LootGoblinTracker-Portable\plugin\vise\auto_tracker.luau" '-- luau'
+    [IO.File]::WriteAllBytes("$in\lg\LootGoblinTracker-Portable\runtime\python\python312.dll", $pe)
+    [IO.File]::WriteAllBytes("$in\lg\LootGoblinTracker-Portable\runtime\scripthook-vi\mods\ScriptHookVI.dll", $pe)
+    $lgOut = Add "$in\lg"
+    $lgClean = (Test-Path -LiteralPath "$data\user-plugins\auto_tracker.asi") -and
+               (-not (Test-Path -LiteralPath "$data\user-plugins\LootGoblinPosition.asi")) -and
+               (-not (Test-Path -LiteralPath "$data\user-scripts\auto_tracker.luau")) -and
+               (-not (Test-Path -LiteralPath "$data\early\python312.dll")) -and
+               (-not (Test-Path -LiteralPath "$data\early\ScriptHookVI.dll"))
+    Check 'LootGoblinTracker-Portable installs only auto_tracker.asi and keeps early/scripts clean' ($lgClean -and $lgOut -match 'LootGoblin Tracker: added auto_tracker\.asi' -and $lgOut -notmatch 'Not copied')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'
