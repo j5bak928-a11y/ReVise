@@ -1,4 +1,4 @@
-# Puts mods (ZIP, folder or file) in the folder where ReVISE loads them. Started by "Add mod to ReVISE.bat"; mods can be
+# Puts mods (ZIP, .7z, folder or file) in the folder where ReVISE loads them. Started by "Add mod to ReVISE.bat"; mods can be
 # dropped on that file or on its window. It needs no administrator, downloads nothing and starts nothing of the mod.
 #   -Folder <WingVIn folder> -Quiet -Items <paths>   add without questions
 #   -Plan                                            only say what it would do
@@ -171,11 +171,53 @@ function Add-File($work, [IO.FileInfo]$file, [string]$mods, [string]$data) {
         $target = "$data\user-scripts"
     } elseif ($file.Extension -in '.asi', '.dll') {
         $target = Add-Library $work $file (Get-LibraryKind $file) $mods $data
-    } else { $work.Notes.Add("$($file.Name): not a mod that ReVISE knows. Use the mod's ZIP, folder, .asi, .dll or .luau."); return }
+    } else { $work.Notes.Add("$($file.Name): not a mod that ReVISE knows. Use the mod's ZIP, .7z, folder, .asi, .dll or .luau."); return }
     if (-not $target) { return }
     $beside = Join-Path $file.DirectoryName $file.BaseName
     if (Test-Path -LiteralPath "$beside.ini" -PathType Leaf) { $work.Files.Add([pscustomobject]@{ From = "$beside.ini"; To = Join-Path $target "$($file.BaseName).ini" }) }
     if (Test-Path -LiteralPath $beside -PathType Container) { Add-Tree $work $beside (Join-Path $target $file.BaseName) }
+}
+
+function Expand-7z([string]$archive, [string]$to) {
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (-not (Test-Path -LiteralPath $tar -PathType Leaf)) { return 'unsupported' }
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $list = @(& $tar -tf $archive 2>$null)
+        if ($LASTEXITCODE -ne 0) { return 'unsupported' }
+        $details = @(& $tar -tvf $archive 2>$null)
+        if ($LASTEXITCODE -ne 0) { return 'unsupported' }
+        foreach ($line in $details) {
+            if ($line -and $line[0] -notin '-', 'd') { return 'unsafe' }
+        }
+        $root = [IO.Path]::GetFullPath($to).TrimEnd('\')
+        $prefix = $root + '\'
+        foreach ($entry in $list) {
+            $entry = [string]$entry
+            if (-not $entry) { continue }
+            $clean = $entry.TrimEnd("`r") -replace '/', '\'
+            if ($clean -match ':' -or $clean.StartsWith('\')) { return 'unsafe' }
+            if ($clean.Split('\') -contains '..') { return 'unsafe' }
+            $full = try { [IO.Path]::GetFullPath((Join-Path $root $clean)).TrimEnd('\') } catch { return 'unsafe' }
+            if ($full -ne $root -and -not $full.StartsWith($prefix, 'OrdinalIgnoreCase')) { return 'unsafe' }
+        }
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        $null = & $tar -xf $archive -C $to 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
+            return 'unsupported'
+        }
+        foreach ($entry in Get-ChildItem -LiteralPath $to -Recurse -Force) {
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
+                return 'unsafe'
+            }
+        }
+        return 'ok'
+    } finally {
+        $ErrorActionPreference = $prev
+    }
 }
 
 function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
@@ -191,6 +233,12 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
             # The folder keeps the name of the ZIP: a mod without a name of its own gets it.
             $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
             try { [IO.Compression.ZipFile]::ExtractToDirectory($item.FullName, $to) } catch { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
+            Add-Folder $work $to $mods $data
+        } elseif ($item.Extension -eq '.7z') {
+            $to = Join-Path $temp "$((++$n))\$($item.BaseName)"
+            $res = Expand-7z $item.FullName $to
+            if ($res -eq 'unsafe') { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
+            if ($res -ne 'ok') { $work.Notes.Add("$($item.Name): cannot be unpacked here. Turn it into a ZIP and try again."); continue }
             Add-Folder $work $to $mods $data
         } else { Add-File $work $item $mods $data }
         if ($before -eq $work.Files.Count + $work.Notes.Count) { $work.Notes.Add("$($item.Name): no mod for ReVISE found in it.") }

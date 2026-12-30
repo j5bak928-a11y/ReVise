@@ -37,7 +37,7 @@ $xaml = @'
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
           <Path Data="M 24,0 L 24,34 M 10,21 L 24,35 L 38,21 M 0,34 L 0,48 L 48,48 L 48,34" Stroke="{StaticResource Accent}" StrokeThickness="4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" Margin="0,0,0,20"/>
           <TextBlock Text="Drop your mods here" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-          <TextBlock Text="ZIP, folder, .asi, .dll or .luau" Foreground="#A9A3B5" HorizontalAlignment="Center" Margin="0,6,0,0"/>
+          <TextBlock Text="ZIP, .7z, folder, .asi, .dll or .luau" Foreground="#A9A3B5" HorizontalAlignment="Center" Margin="0,6,0,0"/>
         </StackPanel>
       </Grid>
       <DockPanel x:Name="ListPage" Grid.Row="1" Margin="0,20,0,20" Visibility="Collapsed">
@@ -141,7 +141,7 @@ function New-Window([string]$root) {
         if ($script:ui.Page -eq 'review') { Start-Adding }
         elseif ($script:ui.Page -eq 'done') { Show-Page 'drop' }
         elseif ($script:ui.Page -eq 'drop') {
-            $dialog = New-Object Microsoft.Win32.OpenFileDialog -Property @{ Multiselect = $true; Filter = 'Mods|*.zip;*.asi;*.dll;*.luau|All files|*.*' }
+            $dialog = New-Object Microsoft.Win32.OpenFileDialog -Property @{ Multiselect = $true; Filter = 'Mods|*.zip;*.7z;*.asi;*.dll;*.luau|All files|*.*' }
             if ($dialog.ShowDialog($script:ui.Window)) { Show-Plan $dialog.FileNames }
         }
     })

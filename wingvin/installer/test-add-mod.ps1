@@ -28,6 +28,16 @@ try {
     Check 'a package with a path for a name' ((Add "$in\bad") -match 'not a name')
     $zip = [IO.Compression.ZipFile]::Open("$in\slip.zip", 'Create'); [void]$zip.CreateEntry('../../../evil.luau'); $zip.Dispose()
     Check 'a ZIP that writes outside its folder' ((Add "$in\slip.zip") -match 'cannot be unpacked' -and -not (Get-ChildItem -LiteralPath $base -Recurse -Filter evil*))
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    Put "$in\pack7z\scripts\from7z.luau" 'seven'
+    & $tar -a -cf "$in\mod.7z" -C "$in\pack7z" .
+    $null = Add "$in\mod.7z"
+    Check 'a script from a .7z' ((Text "$data\user-scripts\from7z.luau") -eq 'seven')
+    Put "$in\bad.7z" 'not a 7z archive'
+    Check 'a broken .7z tells the player to make a ZIP' ((Add "$in\bad.7z") -match 'Turn it into a ZIP')
+    Put "$in\outside7z\evil7z.luau" 'x'; New-Item -ItemType Directory -Force -Path "$in\outside7z\sub" | Out-Null
+    & $tar -a -cf "$in\slip.7z" -C "$in\outside7z\sub" ../evil7z.luau
+    Check 'a .7z that writes outside its folder' ((Add "$in\slip.7z") -match 'cannot be unpacked' -and -not (Get-ChildItem -LiteralPath $root -Recurse -Filter evil7z*))
     Put "$in\junk.dll" 'junk'
     Check 'a file that is no library' ((Add "$in\junk.dll") -match 'not a 64-bit')
     # A real library that is neither a plugin nor a mod for WingVIn.
