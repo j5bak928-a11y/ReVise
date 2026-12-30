@@ -6893,8 +6893,13 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
     vise::port::qol_start(g_core_config, log_unfiltered);
     // Then its UpdateCheckSession: the one release check behind the "Outdated ReVISE" watermark.
     {
+#ifdef _WIN32
+        const pengvin_http_api_t* const http_api = vise::port::update_reminder::winhttp_api();
+#else
         const pengvin_host_api_t* const http_host = PENGVIN_VISE_HOST_WITH(http);
-        vise::port::update_reminder::start(http_host ? &http_host->http : nullptr, g_core_config.update_reminder,
+        const pengvin_http_api_t* const http_api = http_host ? &http_host->http : nullptr;
+#endif
+        vise::port::update_reminder::start(http_api, g_core_config.update_reminder,
                                            g_core_config.enable_overlay, log_unfiltered);
     }
     // core_dll.cpp's load_profiles_and_maps, with the mod folder as VISE's root.

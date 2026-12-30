@@ -21,8 +21,21 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstddef>
+#include <cstring>
+#include <memory>
 #include <mutex>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winhttp.h>
+#endif
 
 namespace vise::port::update_reminder {
 
@@ -115,8 +128,11 @@ public:
             const int64_t handle = http_->get(http_->ctx, &get);
             if (handle > 0)
                 handle_ = handle;
-            else
+            else {
+                if (log_ != nullptr)
+                    log_(VISE_LOG_INFO, "update reminder: HTTP get failed (" + std::to_string(handle) + ")");
                 vise::core::update_reminder_state().note_check_failed();
+            }
         } catch (...) {
         }
     }
@@ -187,6 +203,338 @@ std::mutex g_session_mu;
 UpdateCheckSession* g_session = nullptr;
 
 } // namespace
+
+#ifdef _WIN32
+namespace {
+
+struct WinHttpFns {
+    HMODULE dll = nullptr;
+    decltype(&WinHttpOpen) open = nullptr;
+    decltype(&WinHttpSetTimeouts) set_timeouts = nullptr;
+    decltype(&WinHttpCrackUrl) crack_url = nullptr;
+    decltype(&WinHttpConnect) connect = nullptr;
+    decltype(&WinHttpOpenRequest) open_request = nullptr;
+    decltype(&WinHttpAddRequestHeaders) add_headers = nullptr;
+    decltype(&WinHttpSendRequest) send_request = nullptr;
+    decltype(&WinHttpReceiveResponse) receive_response = nullptr;
+    decltype(&WinHttpQueryHeaders) query_headers = nullptr;
+    decltype(&WinHttpReadData) read_data = nullptr;
+    decltype(&WinHttpCloseHandle) close_handle = nullptr;
+    bool loaded = false;
+
+    bool ensure() noexcept
+    {
+        if (loaded)
+            return close_handle != nullptr;
+        loaded = true;
+        dll = LoadLibraryW(L"winhttp.dll");
+        if (!dll)
+            return false;
+        auto load = [this](const char* name) { return reinterpret_cast<void*>(GetProcAddress(dll, name)); };
+        open = reinterpret_cast<decltype(open)>(load("WinHttpOpen"));
+        set_timeouts = reinterpret_cast<decltype(set_timeouts)>(load("WinHttpSetTimeouts"));
+        crack_url = reinterpret_cast<decltype(crack_url)>(load("WinHttpCrackUrl"));
+        connect = reinterpret_cast<decltype(connect)>(load("WinHttpConnect"));
+        open_request = reinterpret_cast<decltype(open_request)>(load("WinHttpOpenRequest"));
+        add_headers = reinterpret_cast<decltype(add_headers)>(load("WinHttpAddRequestHeaders"));
+        send_request = reinterpret_cast<decltype(send_request)>(load("WinHttpSendRequest"));
+        receive_response = reinterpret_cast<decltype(receive_response)>(load("WinHttpReceiveResponse"));
+        query_headers = reinterpret_cast<decltype(query_headers)>(load("WinHttpQueryHeaders"));
+        read_data = reinterpret_cast<decltype(read_data)>(load("WinHttpReadData"));
+        close_handle = reinterpret_cast<decltype(close_handle)>(load("WinHttpCloseHandle"));
+        if (!open || !set_timeouts || !crack_url || !connect || !open_request || !add_headers || !send_request ||
+            !receive_response || !query_headers || !read_data || !close_handle) {
+            close_handle = nullptr;
+            return false;
+        }
+        return true;
+    }
+};
+
+struct WinHttpJob {
+    int64_t id = 0;
+    std::string url;
+    std::string headers;
+    uint32_t timeout_ms = 16000u;
+    uint32_t connect_timeout_ms = 8000u;
+    uint64_t body_cap = kBodyCap;
+    void (*done)(uintptr_t, int64_t, const pengvin_http_answer_t*) = nullptr;
+    uintptr_t user = 0;
+    std::atomic<bool> cancelled{false};
+    std::mutex handle_mu;
+    HINTERNET session = nullptr;
+    HINTERNET conn = nullptr;
+    HINTERNET req = nullptr;
+    std::thread worker;
+};
+
+struct WinHttpState {
+    std::mutex mu;
+    WinHttpFns fns;
+    int64_t next_id = 1;
+    std::vector<std::shared_ptr<WinHttpJob>> jobs;
+};
+
+WinHttpState& winhttp_state()
+{
+    static WinHttpState state;
+    return state;
+}
+
+std::wstring ascii_to_wide(std::string_view text)
+{
+    std::wstring out;
+    out.reserve(text.size());
+    for (unsigned char c : text)
+        out.push_back(static_cast<wchar_t>(c));
+    return out;
+}
+
+int32_t map_winhttp_error(DWORD err) noexcept
+{
+    switch (err) {
+    case ERROR_WINHTTP_TIMEOUT:
+        return -ETIMEDOUT;
+    case ERROR_WINHTTP_NAME_NOT_RESOLVED:
+        return -EHOSTUNREACH;
+    case ERROR_WINHTTP_CANNOT_CONNECT:
+        return -ECONNREFUSED;
+    case ERROR_WINHTTP_CONNECTION_ERROR:
+        return -ECONNRESET;
+    default:
+        return -EIO;
+    }
+}
+
+void close_job_handles(WinHttpFns& fns, WinHttpJob& job) noexcept
+{
+    HINTERNET r = nullptr;
+    HINTERNET c = nullptr;
+    HINTERNET s = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(job.handle_mu);
+        r = job.req;
+        job.req = nullptr;
+        c = job.conn;
+        job.conn = nullptr;
+        s = job.session;
+        job.session = nullptr;
+    }
+    if (r)
+        fns.close_handle(r);
+    if (c)
+        fns.close_handle(c);
+    if (s)
+        fns.close_handle(s);
+}
+
+void run_winhttp_job(std::shared_ptr<WinHttpJob> job) noexcept
+{
+    auto& st = winhttp_state();
+    WinHttpFns& fns = st.fns;
+    pengvin_http_answer_t answer{};
+    std::string body;
+
+    try {
+        std::wstring wurl = ascii_to_wide(job->url);
+        URL_COMPONENTS comps{};
+        comps.dwStructSize = sizeof(comps);
+        comps.dwHostNameLength = static_cast<DWORD>(-1);
+        comps.dwUrlPathLength = static_cast<DWORD>(-1);
+        comps.dwExtraInfoLength = static_cast<DWORD>(-1);
+        if (!fns.crack_url(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &comps) ||
+            comps.nScheme != INTERNET_SCHEME_HTTPS || comps.dwHostNameLength == 0) {
+            answer.error = -EINVAL;
+        } else {
+            std::wstring host(comps.lpszHostName, comps.dwHostNameLength);
+            std::wstring path;
+            if (comps.dwUrlPathLength > 0)
+                path.assign(comps.lpszUrlPath, comps.dwUrlPathLength);
+            else
+                path = L"/";
+            if (comps.dwExtraInfoLength > 0)
+                path.append(comps.lpszExtraInfo, comps.dwExtraInfoLength);
+
+            std::string ua = "ReVISE";
+            std::string extra_headers;
+            std::size_t pos = 0;
+            while (pos < job->headers.size()) {
+                std::size_t end = job->headers.find('\n', pos);
+                std::string_view line = (end == std::string::npos)
+                                            ? std::string_view(job->headers).substr(pos)
+                                            : std::string_view(job->headers).substr(pos, end - pos);
+                pos = (end == std::string::npos) ? job->headers.size() : end + 1u;
+                while (!line.empty() && line.back() == '\r')
+                    line.remove_suffix(1u);
+                if (line.empty())
+                    continue;
+                constexpr std::string_view kUaPrefix = "User-Agent:";
+                if (line.size() >= kUaPrefix.size() &&
+                    _strnicmp(line.data(), kUaPrefix.data(), kUaPrefix.size()) == 0) {
+                    std::string_view val = line.substr(kUaPrefix.size());
+                    while (!val.empty() && (val.front() == ' ' || val.front() == '\t'))
+                        val.remove_prefix(1u);
+                    if (!val.empty())
+                        ua.assign(val.data(), val.size());
+                } else {
+                    extra_headers.append(line.data(), line.size());
+                    extra_headers.append("\r\n");
+                }
+            }
+
+            std::wstring wua = ascii_to_wide(ua);
+            HINTERNET s = fns.open(wua.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                   WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!s)
+                s = fns.open(wua.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                             WINHTTP_NO_PROXY_BYPASS, 0);
+            if (!s) {
+                answer.error = map_winhttp_error(GetLastError());
+            } else {
+                {
+                    std::lock_guard<std::mutex> lock(job->handle_mu);
+                    job->session = s;
+                }
+                if (!job->cancelled.load(std::memory_order_acquire)) {
+                    const int conn_half = std::max<int>(1000, static_cast<int>(job->connect_timeout_ms / 2u));
+                    const int rw_ms = std::max<int>(1000, static_cast<int>(job->timeout_ms));
+                    (void)fns.set_timeouts(s, conn_half, conn_half, rw_ms, rw_ms);
+                    HINTERNET c = fns.connect(s, host.c_str(), comps.nPort ? comps.nPort : INTERNET_DEFAULT_HTTPS_PORT,
+                                              0);
+                    if (!c) {
+                        answer.error = map_winhttp_error(GetLastError());
+                    } else {
+                        {
+                            std::lock_guard<std::mutex> lock(job->handle_mu);
+                            job->conn = c;
+                        }
+                        HINTERNET r = fns.open_request(c, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+                                                       WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+                        if (!r) {
+                            answer.error = map_winhttp_error(GetLastError());
+                        } else {
+                            {
+                                std::lock_guard<std::mutex> lock(job->handle_mu);
+                                job->req = r;
+                            }
+                            if (!extra_headers.empty()) {
+                                std::wstring wh = ascii_to_wide(extra_headers);
+                                (void)fns.add_headers(r, wh.c_str(), static_cast<DWORD>(wh.size()),
+                                                      WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+                            }
+                            if (!fns.send_request(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0,
+                                                  0) ||
+                                !fns.receive_response(r, nullptr)) {
+                                answer.error = map_winhttp_error(GetLastError());
+                            } else {
+                                DWORD status_code = 0;
+                                DWORD status_len = sizeof(status_code);
+                                if (!fns.query_headers(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                                       WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_len,
+                                                       WINHTTP_NO_HEADER_INDEX)) {
+                                    answer.error = map_winhttp_error(GetLastError());
+                                } else {
+                                    answer.status = static_cast<uint32_t>(status_code);
+                                    char buf[4096];
+                                    while (!job->cancelled.load(std::memory_order_acquire) &&
+                                           body.size() < job->body_cap) {
+                                        const DWORD want = static_cast<DWORD>(std::min<uint64_t>(
+                                            sizeof(buf), job->body_cap - static_cast<uint64_t>(body.size())));
+                                        DWORD got = 0;
+                                        if (!fns.read_data(r, buf, want, &got)) {
+                                            answer.error = map_winhttp_error(GetLastError());
+                                            break;
+                                        }
+                                        if (got == 0)
+                                            break;
+                                        body.append(buf, got);
+                                    }
+                                    if (answer.error == 0) {
+                                        answer.body = reinterpret_cast<const uint8_t*>(body.data());
+                                        answer.len = static_cast<uint64_t>(body.size());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } catch (...) {
+        answer.error = -EIO;
+    }
+
+    close_job_handles(fns, *job);
+    if (!job->cancelled.load(std::memory_order_acquire) && job->done != nullptr)
+        job->done(job->user, job->id, &answer);
+}
+
+int64_t winhttp_get(uintptr_t, const pengvin_http_get_t* req) noexcept
+{
+    if (!req || req->done == nullptr || req->url.data == nullptr || req->url.len == 0)
+        return -EINVAL;
+    try {
+        auto& st = winhttp_state();
+        std::lock_guard<std::mutex> lock(st.mu);
+        if (!st.fns.ensure())
+            return -ENOSYS;
+        auto job = std::make_shared<WinHttpJob>();
+        job->id = st.next_id++;
+        job->url.assign(reinterpret_cast<const char*>(req->url.data), req->url.len);
+        if (req->headers.data && req->headers.len > 0)
+            job->headers.assign(reinterpret_cast<const char*>(req->headers.data), req->headers.len);
+        job->timeout_ms = req->timeout_ms ? req->timeout_ms : 16000u;
+        job->connect_timeout_ms = req->connect_timeout_ms ? req->connect_timeout_ms : 8000u;
+        job->body_cap = req->body_cap ? req->body_cap : kBodyCap;
+        job->done = req->done;
+        job->user = req->user;
+        const int64_t id = job->id;
+        st.jobs.push_back(job);
+        job->worker = std::thread([job]() noexcept { run_winhttp_job(job); });
+        return id;
+    } catch (...) {
+        return -EIO;
+    }
+}
+
+void winhttp_cancel(uintptr_t, int64_t handle) noexcept
+{
+    try {
+        std::shared_ptr<WinHttpJob> job;
+        auto& st = winhttp_state();
+        {
+            std::lock_guard<std::mutex> lock(st.mu);
+            for (auto it = st.jobs.begin(); it != st.jobs.end(); ++it) {
+                if ((*it)->id == handle) {
+                    job = std::move(*it);
+                    st.jobs.erase(it);
+                    break;
+                }
+            }
+        }
+        if (!job)
+            return;
+        job->cancelled.store(true, std::memory_order_release);
+        close_job_handles(st.fns, *job);
+        if (job->worker.joinable()) {
+            if (job->worker.get_id() == std::this_thread::get_id())
+                job->worker.detach();
+            else
+                job->worker.join();
+        }
+    } catch (...) {
+    }
+}
+
+const pengvin_http_api_t g_winhttp_api{0u, &winhttp_get, &winhttp_cancel};
+
+} // namespace
+
+const pengvin_http_api_t* winhttp_api() noexcept
+{
+    return &g_winhttp_api;
+}
+#endif
 
 void start(const pengvin_http_api_t* http, bool reminder_enabled, bool overlay_enabled, LogFn log) noexcept
 {

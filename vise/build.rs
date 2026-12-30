@@ -138,6 +138,8 @@ fn main() {
     println!("cargo::rerun-if-changed=mod.toml");
     println!("cargo::rerun-if-changed=port");
     println!("cargo::rerun-if-changed=upstream");
+    let release_version = mod_version(&root);
+    let release_version_lit = cpp_string_literal(&release_version);
 
     let shim_objs = if windows() {
         println!("cargo::rerun-if-changed=../wingvin");
@@ -187,6 +189,7 @@ fn main() {
         .include(&shvi_sdk_inc)
         .include(&shvi_inc)
         .include(root.join("upstream/compat/common"))
+        .define("VISE_RELEASE_VERSION", release_version_lit.as_str())
         .files(&core_files);
     let core_objs = core_b.compile_intermediates();
 
@@ -286,8 +289,6 @@ fn main() {
         ),
     )
     .expect("write the profile header");
-    let release_version = mod_version(&root);
-    let release_version_lit = cpp_string_literal(&release_version);
     std::fs::write(
         out.join("vise_build_info.hpp"),
         format!(
@@ -566,10 +567,12 @@ fn main() {
     //     watermark) against a fake host http table and draw API.
     println!("cargo::rerun-if-changed=tests/update_reminder_tests.cpp");
     base_cpp("c++20")
+        .include(&out)
         .include(&core_inc)
         .include(&pengvin_mod_inc)
         .include(&vise_sdk_inc)
         .include(&port)
+        .define("VISE_RELEASE_VERSION", release_version_lit.as_str())
         .file(root.join("tests/update_reminder_tests.cpp"))
         .file(root.join("port/update_reminder_platform.cpp"))
         .compile("vise_update_reminder_test");
@@ -736,6 +739,7 @@ fn main() {
         .include(&menu)
         .include(&port)
         .include(&imgui)
+        .define("VISE_RELEASE_VERSION", release_version_lit.as_str())
         .file(root.join("port/pengvin_vise.cpp"))
         .file(root.join("port/core_platform.cpp"))
         .file(root.join("port/host_faults.cpp"))

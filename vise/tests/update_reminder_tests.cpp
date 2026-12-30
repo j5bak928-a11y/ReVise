@@ -1,6 +1,7 @@
 // port/update_reminder_platform.cpp (core_dll.cpp 0.9.7's update reminder) against a fake PengVIn http
 // table and a recording draw API. Run by tests/update_reminder.rs.
 #include "update_reminder_platform.hpp"
+#include "vise_build_info.hpp"
 
 #include <cerrno>
 #include <cmath>
@@ -105,6 +106,7 @@ const std::string kExpectedHeaders = std::string("User-Agent: ReVISE/") + std::s
 
 std::string request_matches_upstream()
 {
+    CHECK(vise::core::kEmbeddedReleaseVersion == std::string_view{VISE_MOD_VERSION});
     const ur::ReleaseRequest r = ur::build_release_request("0.9.7");
     CHECK(r.url == "https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest");
     CHECK(r.headers == "User-Agent: ReVISE/0.9.7\r\nAccept: application/vnd.github+json\r\n");

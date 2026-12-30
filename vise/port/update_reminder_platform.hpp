@@ -68,6 +68,11 @@ using LogFn = void (*)(vise_log_level_t level, const std::string& text) noexcept
 // the reminder on, stopped with the core. `http` is the host's http table, or null when the host has
 // none. One session at a time.
 void start(const pengvin_http_api_t* http, bool reminder_enabled, bool overlay_enabled, LogFn log) noexcept;
+#ifdef _WIN32
+// Direct WinHTTP implementation of pengvin_http_api_t for WingVIn on Windows (WingVIn's host
+// http.get currently returns a handle without invoking the completion callback).
+const pengvin_http_api_t* winhttp_api() noexcept;
+#endif
 // UpdateCheckGuard's destructor: cancels the GET (http.cancel returns once no done call runs) and
 // frees the session.
 void stop() noexcept;
