@@ -659,9 +659,20 @@ fn main() {
             .objects(&shim_objs)
             .compile("vise_windows_guards_test");
     }
+    println!("cargo::rerun-if-changed=tests/script_fonts_tests.cpp");
+    base_cpp("c++20")
+        .include(&pengvin_mod_inc)
+        .include(&core_inc)
+        .include(&vise_sdk_inc)
+        .include(&port)
+        .include(&imgui)
+        .file(root.join("tests/script_fonts_tests.cpp"))
+        .objects(&imgui_objs)
+        .compile("vise_script_fonts_test");
     for arg in [
         "-Wl,--whole-archive".to_owned(),
         if windows() { out.join("libvise_windows_guards_test.a").display().to_string() } else { "-Wl,--whole-archive".to_owned() },
+        out.join("libvise_script_fonts_test.a").display().to_string(),
         out.join("libvise_fault_guard_test.a").display().to_string(),
         out.join("libvise_modshop_odr_test.a").display().to_string(),
         out.join("libvise_fiber_scheduler_teb_test.a").display().to_string(),

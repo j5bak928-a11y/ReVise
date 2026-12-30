@@ -7832,6 +7832,7 @@ void pengvin_vise_overlay(const pengvin_overlay_t* surface) noexcept
     g_overlay_ctx.hud_clip_depth = &hud_state.clip_depth;
     g_overlay_ctx.frame_thread.store(std::this_thread::get_id(), std::memory_order_release);
     g_core->dispatch_hud(&draw, &scope);
+    g_overlay_ctx.fonts.end_frame();
     g_overlay_ctx.frame_thread.store(std::thread::id{}, std::memory_order_release);
     g_overlay_ctx.hud_clip_depth = nullptr;
     g_overlay_ctx.hud_surface = nullptr;
