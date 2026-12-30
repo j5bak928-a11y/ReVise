@@ -40,6 +40,15 @@ std::string title_path_of(const std::string& host_path)
 
 } // namespace
 
+std::filesystem::path title_dir()
+{
+    const pengvin_host_api_t* h = PENGVIN_VISE_HOST_WITH(title_dir);
+    if (h == nullptr || h->title_dir.data == nullptr)
+        return {};
+    return std::filesystem::path(std::u8string_view(
+        reinterpret_cast<const char8_t*>(h->title_dir.data), h->title_dir.len));
+}
+
 bool live() noexcept
 {
     return missing_reason() == nullptr;

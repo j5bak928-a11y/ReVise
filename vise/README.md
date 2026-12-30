@@ -142,6 +142,8 @@ stalled.
 ## Third-party
 
 - Dear ImGui 1.91.6 (MIT), `third_party/imgui/LICENSE.txt`.
+- The table merge of s21carloader by S21 (MIT), `third_party/s21carloader/LICENSE.txt`.
+- The archive reader of vicerpf-core 0.2.1 (MIT), `third_party/vicerpf-core/LICENSE.txt`.
 - Liberation Sans 2.1.5 (SIL OFL 1.1), `menu/fonts/LICENSE-LiberationSans-OFL.txt`.
 - Selawik (SIL OFL 1.1), `menu/fonts/LICENSE-Selawik-OFL.txt`.
 - Noto Sans CJK SC 2.004, a subset (SIL OFL 1.1), `menu/fonts/LICENSE-NotoSansCJK-OFL.txt`.

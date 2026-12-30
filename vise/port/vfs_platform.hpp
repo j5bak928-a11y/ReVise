@@ -109,6 +109,9 @@ std::size_t title_path_bytes(const std::string& utf8_path);
 // game folder on Windows) is VISE's mod folder. The working directory when there is none.
 std::filesystem::path plugin_dir();
 
+// The game folder (ABI 1.6 title_dir); empty when the host gives none.
+std::filesystem::path title_dir();
+
 // VISE's persistent data folder (.pengvin/data/vise), so unified packages/ stays aligned with
 // Luau and survives VISE updates. Empty when the host gave none.
 std::filesystem::path data_dir();

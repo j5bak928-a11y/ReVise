@@ -494,6 +494,8 @@ fn main() {
     println!("cargo::rerun-if-changed=tests/plugin_folder_tests.cpp");
     println!("cargo::rerun-if-changed=tests/stream_needs_host.cpp");
     println!("cargo::rerun-if-changed=tests/stock_document_host.cpp");
+    println!("cargo::rerun-if-changed=tests/table_merge_host.cpp");
+    println!("cargo::rerun-if-changed=tests/rpf9_host.cpp");
     println!("cargo::rerun-if-changed=tests/vehicle_parts_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_pad_nav_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_starter_script_tests.cpp");
@@ -534,6 +536,9 @@ fn main() {
         .file(root.join("tests/stream_needs_host.cpp"))
         // tests/stock_document.rs: game files vise-vfs reads to patch them.
         .file(root.join("tests/stock_document_host.cpp"))
+        // tests/table_merge.rs: packages' rows of the shared vehicle tables, and the archive reader.
+        .file(root.join("tests/table_merge_host.cpp"))
+        .file(root.join("tests/rpf9_host.cpp"))
         // tests/vehicle_parts.rs: ViceHook vehicle_parts_snapshot bounds and null size query.
         .file(root.join("tests/vehicle_parts_tests.cpp"))
         .objects(&menu_test_objs)

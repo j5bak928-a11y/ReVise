@@ -551,6 +551,79 @@ inline void add_bytes_saturating(std::uintmax_t& total, std::uintmax_t delta) no
     return number != 0u;
 }
 
+// The key RawStreamer gives a loose file (`GetHash64`): the low 64 bits of MurmurHash3
+// x64-128, seed 0, of its lowercase stem. A stock asset is listed under the same number.
+[[nodiscard]] constexpr uint64_t stem_hash64(std::string_view stem) noexcept {
+    constexpr uint64_t c1 = 0x87c37b91114253d5ULL;
+    constexpr uint64_t c2 = 0x4cf5ad432745937fULL;
+    const auto rotl = [](uint64_t x, unsigned r) noexcept { return (x << r) | (x >> (64u - r)); };
+    const auto fmix = [](uint64_t k) noexcept {
+        k ^= k >> 33u;
+        k *= 0xff51afd7ed558ccdULL;
+        k ^= k >> 33u;
+        k *= 0xc4ceb9fe1a85ec53ULL;
+        k ^= k >> 33u;
+        return k;
+    };
+    const auto byte = [stem](std::size_t i) noexcept {
+        return static_cast<uint64_t>(static_cast<unsigned char>(stem[i]));
+    };
+    const std::size_t len = stem.size();
+    uint64_t h1 = 0u;
+    uint64_t h2 = 0u;
+    std::size_t i = 0u;
+    for (; i + 16u <= len; i += 16u) {
+        uint64_t k1 = 0u;
+        uint64_t k2 = 0u;
+        for (std::size_t b = 0u; b < 8u; ++b) {
+            k1 |= byte(i + b) << (8u * b);
+            k2 |= byte(i + 8u + b) << (8u * b);
+        }
+        k1 *= c1;
+        k1 = rotl(k1, 31u);
+        k1 *= c2;
+        h1 ^= k1;
+        h1 = rotl(h1, 27u);
+        h1 += h2;
+        h1 = h1 * 5u + 0x52dce729u;
+        k2 *= c2;
+        k2 = rotl(k2, 33u);
+        k2 *= c1;
+        h2 ^= k2;
+        h2 = rotl(h2, 31u);
+        h2 += h1;
+        h2 = h2 * 5u + 0x38495ab5u;
+    }
+    uint64_t k1 = 0u;
+    uint64_t k2 = 0u;
+    for (std::size_t b = 0u; i + b < len; ++b) {
+        if (b < 8u) {
+            k1 |= byte(i + b) << (8u * b);
+        } else {
+            k2 |= byte(i + b) << (8u * (b - 8u));
+        }
+    }
+    if (len - i > 8u) {
+        k2 *= c2;
+        k2 = rotl(k2, 33u);
+        k2 *= c1;
+        h2 ^= k2;
+    }
+    if (len > i) {
+        k1 *= c1;
+        k1 = rotl(k1, 31u);
+        k1 *= c2;
+        h1 ^= k1;
+    }
+    h1 ^= static_cast<uint64_t>(len);
+    h2 ^= static_cast<uint64_t>(len);
+    h1 += h2;
+    h2 += h1;
+    h1 = fmix(h1);
+    h2 = fmix(h2);
+    return h1 + h2;
+}
+
 // Validates a relative filesystem path inside `mods/stream/` and extracts
 // lowercase ASCII `out_stem` and `out_ext` (without leading dot).
 // Rejects `..` traversal, control characters, empty stems, and extensionless files.
@@ -820,17 +893,21 @@ public:
                       return a.entry.local_utf8_path < b.entry.local_utf8_path;
                   });
 
-        // Same lowered stem+ext from two packs (packA/foo.zcd and packB/foo.zcd) or
-        // loose vs package: highest-precedence path wins; the rest are skipped and named.
+        // One asset from two packs (packA/foo.zcd and packB/foo.zcd), loose vs package, or
+        // by its name and by its number (vehiclecontent.zmt and 0xfbdbcf412c1e487f.zmt,
+        // both of which would replace the slot): highest-precedence path wins; the rest
+        // are skipped and named.
         {
             std::unordered_map<std::string, std::size_t> winners;
             next_entries.reserve(scanned.size());
             winners.reserve(scanned.size());
             for (auto& row : scanned) {
                 auto& item = row.entry;
-                std::string ident;
-                ident.reserve(item.stem.size() + item.ext.size() + 1u);
-                ident.append(item.stem);
+                uint64_t number = 0u;
+                if (!parse_entry_number_stem(item.stem, number)) {
+                    number = stem_hash64(item.stem);
+                }
+                std::string ident = std::to_string(number);
                 ident.push_back('\n');
                 ident.append(item.ext);
                 const auto found = winners.find(ident);
