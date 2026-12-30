@@ -17,7 +17,8 @@ $loaders = 'version', 'dinput8', 'dxgi', 'winmm', 'xinput1_4', 'xinput1_3', 'd3d
 # Folders that other loaders use, and so do ZIPs of mods for them.
 $known = 'plugins', 'scripts', 'mods', 'packages', 'early', 'user-plugins', 'user-scripts'
 $papers = '^(readme|licen[cs]e|changelog|changes|credits|notice)([._ -].*)?$'
-$modInstallers = '^(setup|install)\.ps1$'
+$modInstallers = '^(setup|install|installer|uninstall|uninstaller)\.(bat|cmd|ps1|vbs|exe|msi)$'
+$installerFolders = 'setup', 'installer', 'uninstaller'
 # What the player may have changed: an update leaves it alone.
 $settings = '.ini', '.cfg', '.json', '.toml', '.state', '.sqlite3'
 
@@ -182,6 +183,46 @@ function Get-OutfittersMissing([string]$mods, [string]$data) {
     return $missing.ToArray()
 }
 
+function Find-LooseOutfitters([string]$data) {
+    $found = New-Object System.Collections.Generic.List[string]
+    $up = "$data\user-plugins"
+    $ea = "$data\early"
+    $hasMain = (Test-Path -LiteralPath "$up\WardrobeStudio.asi" -PathType Leaf) -or
+               (Test-Path -LiteralPath "$up\WardrobeStudio.dll" -PathType Leaf) -or
+               (Test-Path -LiteralPath "$up\WardrobeStudioArchives.dll" -PathType Leaf) -or
+               (Test-Path -LiteralPath "$ea\WardrobeStudio.asi" -PathType Leaf) -or
+               (Test-Path -LiteralPath "$ea\WardrobeStudio.dll" -PathType Leaf) -or
+               (Test-Path -LiteralPath "$ea\WardrobeStudioArchives.dll" -PathType Leaf)
+    if (-not $hasMain) { return @() }
+    $names = 'WardrobeStudio.asi', 'WardrobeStudio.dll', 'WardrobeStudioArchives.dll', 'WardrobeStudioArchives.log',
+             'UiKit.dll', 'WardrobeStudio', 'WardrobeStudio_added.txt', 'WardrobeStudio_notshown.txt'
+    foreach ($dir in $up, $ea) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($n in $names) {
+            $p = Join-Path $dir $n
+            if (Test-Path -LiteralPath $p) { $found.Add($p) }
+        }
+    }
+    if ((Test-Path -LiteralPath "$ea\WardrobeStudioArchives.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$ea\rpf" -PathType Container)) {
+        $found.Add("$ea\rpf")
+    }
+    return $found.ToArray()
+}
+
+function Move-LooseOutfitters([string[]]$items, [string]$data) {
+    if (-not $items -or -not $items.Count) { return $null }
+    $backup = Join-Path $data ('replaced\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '\loose-outfitters')
+    $base = $data.TrimEnd('\').Length + 1
+    foreach ($src in $items) {
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $rel = $src.Substring($base)
+        $dst = Join-Path $backup $rel
+        New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+        Move-Item -LiteralPath $src -Destination $dst -Force
+    }
+    return $backup
+}
+
 function Add-Outfitters($work, [string]$dir, [bool]$fromArchive, [string]$folderName, [string]$mods) {
     $ver = Get-ReVISEVersion $mods
     if (-not $ver -or ([version]$ver -lt [version]'0.2.5')) {
@@ -201,13 +242,16 @@ function Add-Outfitters($work, [string]$dir, [bool]$fromArchive, [string]$folder
         $work.Notes.Add("Leonida Outfitters: needs at least 3.5 GB free disk space (only $haveGB GB free).")
         return
     }
-    $work.Outfitters = [pscustomobject]@{ Source = $dir; FromArchive = $fromArchive; FolderName = $folderName }
+    $data = Join-Path $mods '.pengvin\data\vise'
+    $loose = @(Find-LooseOutfitters $data)
+    $work.Outfitters = [pscustomobject]@{ Source = $dir; FromArchive = $fromArchive; FolderName = $folderName; Loose = $loose }
     $work.Mods.Add("Leonida Outfitters  (runs the mod's own installer)")
 }
 
-function Install-Outfitters($ows, [string]$mods) {
+function Install-Outfitters($ows, [string]$mods, [bool]$cleanLoose = $true) {
     $data = Join-Path $mods '.pengvin\data\vise'
     $viceHook = Join-Path $mods 'vise\windows\ViceHook.dll'
+    $cleanedTo = if ($cleanLoose -and $ows.Loose -and $ows.Loose.Count) { Move-LooseOutfitters $ows.Loose $data } else { $null }
     $runDir = $ows.Source
     $keptDir = $null
     if ($ows.FromArchive) {
@@ -230,7 +274,7 @@ function Install-Outfitters($ows, [string]$mods) {
     $proc.WaitForExit()
     $missing = @(Get-OutfittersMissing $mods $data)
     $clash = Test-NativeQuitOn $mods $data
-    return [pscustomobject]@{ Missing = $missing; NativeQuit = $clash; KeptDir = $keptDir; ViceHook = $viceHook }
+    return [pscustomobject]@{ Missing = $missing; NativeQuit = $clash; KeptDir = $keptDir; CleanedTo = $cleanedTo; ViceHook = $viceHook }
 }
 
 function Add-Tree($work, [string]$from, [string]$to) {
@@ -308,20 +352,31 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         if ($target -and $targets -notcontains $target) { $targets += $target }
     }
     $scripts = @($files | Where-Object { $_.Extension -in '.luau', '.lua' })
+    # A folder that comes with its own installer (and no standalone mod at the top): never copy parts of its installer.
+    $rootInstallers = @($files | Where-Object { $_.Name -match $modInstallers })
+    if (-not $libraries -and -not $scripts -and $rootInstallers) {
+        Mark-SkippedTree $work $path
+        $vh = Join-Path $mods 'vise\windows\ViceHook.dll'
+        $work.Notes.Add("$($rootInstallers[0].Name): this mod has its own installer, so ReVISE did not copy its files. Run the mod's installer yourself; if it asks for VISE or ViceHook.dll, point it to $vh")
+        return
+    }
     if ($targets) {
         $rest += $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }
         $pluginSubfolders = @()
         $otherKnown = @()
         foreach ($sub in $folders) {
-            if ($known -notcontains $sub.Name) { $pluginSubfolders += $sub }
+            if ($installerFolders -contains $sub.Name) {
+                Mark-SkippedTree $work $sub.FullName
+                $work.Notes.Add("$($sub.Name): mod installer folder, not copied.")
+            } elseif ($known -notcontains $sub.Name) { $pluginSubfolders += $sub }
             elseif ($sub.Name -eq 'scripts' -and -not (Test-HasOwnMods $sub.FullName)) { $pluginSubfolders += $sub }
             else { $otherKnown += $sub }
         }
         foreach ($target in $targets) {
             foreach ($file in $rest) {
-                if ($target -eq "$data\early" -and $file.Name -match $modInstallers) {
+                if ($file.Name -match $modInstallers) {
                     [void]$work.Skipped.Add($file.FullName)
-                    $work.Notes.Add("$($file.Name): mod installer script, not copied.")
+                    $work.Notes.Add("$($file.Name): mod installer file, not copied.")
                     continue
                 }
                 $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $file.Name })
@@ -336,8 +391,12 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
             $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }); $work.Mods.Add("$($file.Name)  (script)")
         }
         if (-not $targets) {
-            foreach ($file in $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }) { $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }) }
+            foreach ($file in $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }) {
+                if ($file.Name -match $modInstallers) { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): mod installer file, not copied."); continue }
+                $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" })
+            }
             foreach ($sub in $folders) {
+                if ($installerFolders -contains $sub.Name) { Mark-SkippedTree $work $sub.FullName; $work.Notes.Add("$($sub.Name): mod installer folder, not copied."); continue }
                 if ($known -contains $sub.Name) { Add-Folder $work $sub.FullName $mods $data } else { Add-Tree $work $sub.FullName "$data\user-scripts\$($sub.Name)" }
             }
         }
@@ -351,6 +410,11 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     $beforeFiles = $work.Files.Count
     $scriptsSubs = @()
     foreach ($sub in $folders) {
+        if ($installerFolders -contains $sub.Name) {
+            Mark-SkippedTree $work $sub.FullName
+            $work.Notes.Add("$($sub.Name): mod installer folder, not copied.")
+            continue
+        }
         if ($sub.Name -eq 'scripts' -and -not (Test-HasOwnMods $sub.FullName)) { $scriptsSubs += $sub; continue }
         Add-Folder $work $sub.FullName $mods $data
     }
@@ -509,14 +573,18 @@ function Add-Mods([string[]]$paths, [string]$root) {
         $work = $open.Work
         if ($Plan) {
             $work.Files | ForEach-Object { $_.To.Substring($open.Mods.Length + 1) }
-            if ($work.Outfitters) { "OUTFITTERS $($work.Outfitters.Source)" }
+            if ($work.Outfitters) {
+                "OUTFITTERS $($work.Outfitters.Source)"
+                foreach ($l in $work.Outfitters.Loose) { "LOOSE-OUTFITTERS $l" }
+            }
         }
         if (-not $Plan -and $work.Mods.Count) {
             if (@(Get-RunningFolder) -contains $root) { throw 'WingVIn is open. Close it first.' }
             $more = if ($work.Files.Count -or $work.Enable.Count) { Copy-Work $work $open.Mods } else { '' }
-            $owsResult = if ($work.Outfitters) { Install-Outfitters $work.Outfitters $open.Mods } else { $null }
+            $owsResult = if ($work.Outfitters) { Install-Outfitters $work.Outfitters $open.Mods $true } else { $null }
             $work.Mods | ForEach-Object { "ADDED $_" }
             if ($owsResult) {
+                if ($owsResult.CleanedTo) { "CLEANED $($owsResult.CleanedTo)" }
                 if ($owsResult.Missing.Count) { "MISSING $($owsResult.Missing -join ', ')" }
                 else { 'OUTFITTERS OK' }
                 "CLIPBOARD $($owsResult.ViceHook)"

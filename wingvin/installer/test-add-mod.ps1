@@ -93,6 +93,24 @@ try {
     [IO.File]::WriteAllBytes("$in\partial\plugins\GoodMod.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
     Put "$in\partial\mystery\orphan.dat" 'x'
     Check 'unhandled files are reported, never skipped silently' ((Add "$in\partial") -match 'Not copied.*mystery\\orphan\.dat')
+    # Issue #2: never copy parts of a mod's installer (installer-based mods or setup/ folders), and clean up old loose Outfitters files.
+    New-Item -ItemType Directory -Force -Path "$in\bankheist\setup", "$in\bankheist\mods" | Out-Null
+    Put "$in\bankheist\Install.bat" "@echo off`r`n"
+    [IO.File]::WriteAllBytes("$in\bankheist\setup\python311.dll", $pe)
+    [IO.File]::WriteAllBytes("$in\bankheist\mods\BankHeist.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    $bhOut = Add "$in\bankheist"
+    Check 'mod with its own installer copies nothing and shows ViceHook.dll path' ($bhOut -match 'has its own installer' -and $bhOut -match 'ViceHook\.dll' -and -not (Test-Path -LiteralPath "$data\early\python311.dll") -and -not (Test-Path -LiteralPath "$data\user-plugins\BankHeist.asi"))
+    New-Item -ItemType Directory -Force -Path "$in\withsetup\setup" | Out-Null
+    [IO.File]::WriteAllBytes("$in\withsetup\WithSetup.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    [IO.File]::WriteAllBytes("$in\withsetup\setup\insthelper.dll", $pe)
+    Put "$in\withsetup\Uninstall.bat" 'x'
+    $wsOut = Add "$in\withsetup"
+    Check 'standalone plugin skips setup folder and Uninstall.bat' ((Test-Path -LiteralPath "$data\user-plugins\WithSetup.asi") -and -not (Test-Path -LiteralPath "$data\user-plugins\setup\insthelper.dll") -and -not (Test-Path -LiteralPath "$data\user-plugins\Uninstall.bat") -and $wsOut -match 'installer folder')
+    # Old loose Outfitters files in user-plugins / early are backed up and moved out of the way when installing Outfitters.
+    Put "$data\user-plugins\WardrobeStudio.asi" 'old-asi'; Put "$data\user-plugins\UiKit.dll" 'old-ui'
+    Put "$data\early\WardrobeStudioArchives.dll" 'old-arc'; Put "$data\early\rpf\common.rpf" 'old-rpf'
+    $owsClean = Add "$in\ows"
+    Check 'old loose Outfitters files moved to backup before Install.bat' ($owsClean -match 'CLEANED ' -and -not (Test-Path -LiteralPath "$data\user-plugins\WardrobeStudio.asi") -and -not (Test-Path -LiteralPath "$data\user-plugins\UiKit.dll") -and -not (Test-Path -LiteralPath "$data\early\WardrobeStudioArchives.dll") -and -not (Test-Path -LiteralPath "$data\early\rpf\common.rpf") -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter WardrobeStudio.asi))
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

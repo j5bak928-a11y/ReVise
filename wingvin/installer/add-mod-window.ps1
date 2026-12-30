@@ -96,6 +96,10 @@ function Show-Plan([string[]]$paths) {
     try { $script:open = Open-Plan $paths $u.Root } catch { Show-Failure $_.Exception.Message; return }
     $work = $script:open.Work
     foreach ($mod in $work.Mods) { $m = [regex]::Match($mod, '^(.*?)  \((.*)\)$'); Add-Row $m.Groups[1].Value $m.Groups[2].Value '#FF6BA8' }
+    if ($work.Outfitters -and $work.Outfitters.Loose.Count) {
+        $names = ($work.Outfitters.Loose | ForEach-Object { Split-Path $_ -Leaf }) -join ', '
+        Add-Row 'Old loose Outfitters files found' "In user-plugins / early: $names. ReVISE will offer to move them to a backup folder before installing." '#FFC45F'
+    }
     foreach ($note in $work.Notes | Select-Object -Unique) { Add-Row 'Not added' $note '#FFC45F' }
     if (-not $work.Mods.Count) { $u.Head.Text = 'Nothing to add'; Show-Page 'done'; return }
     $u.Head.Text = if ($work.Mods.Count -eq 1) { 'Add this mod?' } else { "Add these $($work.Mods.Count) mods?" }
@@ -114,7 +118,13 @@ function Start-Adding {
         $u.Retry = $true; Show-Page 'review'; return
     }
     $work = $script:open.Work
+    $cleanLoose = $false
     if ($work.Outfitters) {
+        if ($work.Outfitters.Loose.Count) {
+            $names = ($work.Outfitters.Loose | ForEach-Object { Split-Path $_ -Leaf }) -join ', '
+            $cleanAsk = "Old loose Leonida Outfitters files were found in user-plugins / early:`n$names`n`nHaving two copies can clash. Move those old files into a backup folder before running Install.bat?"
+            $cleanLoose = (Show-Text $cleanAsk 'YesNo' 'Question') -eq 'Yes'
+        }
         $viceHook = Join-Path $script:open.Mods 'vise\windows\ViceHook.dll'
         Set-ClipboardText $viceHook
         $ask = "Leonida Outfitters builds its clothes from your own game files, so ReVISE will start the mod's own Install.bat.`n(Only for Leonida Outfitters; ReVISE never starts installers from other mods.)`n`nWhen the installer asks where to install:`n1. Choose `"Somewhere else, or another program`"`n2. Press Ctrl+V, then Enter`n`nThis path is now on your clipboard:`n$viceHook`n`nStart Leonida Outfitters' installer now?"
@@ -125,12 +135,13 @@ function Start-Adding {
     $more = ''; $owsResult = $null
     try {
         if ($work.Files.Count -or $work.Enable.Count) { $more = Copy-Work $work $script:open.Mods }
-        if ($work.Outfitters) { $owsResult = Install-Outfitters $work.Outfitters $script:open.Mods }
+        if ($work.Outfitters) { $owsResult = Install-Outfitters $work.Outfitters $script:open.Mods $cleanLoose }
     } catch { Show-Failure $_.Exception.Message; return }
     Close-Plan $script:open; $script:open = $null
     $foot = New-Object System.Collections.Generic.List[string]
     if ($more) { $foot.Add($more) }
     if ($owsResult) {
+        if ($owsResult.CleanedTo) { $foot.Add("Old loose Outfitters files backed up to: $($owsResult.CleanedTo)") }
         if ($owsResult.Missing.Count) {
             $u.Head.Text = 'Leonida Outfitters is not complete'
             Add-Row 'Missing files' ("Not found after Install.bat: $($owsResult.Missing -join ', ').") '#FFC45F'
