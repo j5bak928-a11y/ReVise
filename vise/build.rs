@@ -669,10 +669,30 @@ fn main() {
         .file(root.join("tests/script_fonts_tests.cpp"))
         .objects(&imgui_objs)
         .compile("vise_script_fonts_test");
+    println!("cargo::rerun-if-changed=tests/shvi_bridge_tests.cpp");
+    base_cpp("c++20")
+        .include(&core_inc)
+        .include(&vise_sdk_090_inc)
+        .include(&vise_sdk_inc)
+        .include(&shvi_sdk_inc)
+        .include(&shvi_inc)
+        .include(root.join("upstream/compat/common"))
+        .include(&port)
+        .file(root.join("tests/shvi_bridge_tests.cpp"))
+        .object(core_obj("-shvi_bridge"))
+        .object(core_obj("-compat_overlay"))
+        .object(core_obj("-offline_core"))
+        .object(core_obj("-entity_pools"))
+        .object(core_obj("-log_history"))
+        .object(core_obj("-perf_budget"))
+        .object(core_obj("-social_feed"))
+        .object(core_obj("-entry_hook"))
+        .compile("vise_shvi_bridge_test");
     for arg in [
         "-Wl,--whole-archive".to_owned(),
         if windows() { out.join("libvise_windows_guards_test.a").display().to_string() } else { "-Wl,--whole-archive".to_owned() },
         out.join("libvise_script_fonts_test.a").display().to_string(),
+        out.join("libvise_shvi_bridge_test.a").display().to_string(),
         out.join("libvise_fault_guard_test.a").display().to_string(),
         out.join("libvise_modshop_odr_test.a").display().to_string(),
         out.join("libvise_fiber_scheduler_teb_test.a").display().to_string(),

@@ -31,10 +31,10 @@ function Read-Library([string]$path) {
         if ([BitConverter]::ToUInt32($b, $pe) -ne 0x4550 -or [BitConverter]::ToUInt16($b, $pe + 4) -ne 0x8664) { return $null }
         $optional = $pe + 24
         $first = $optional + [BitConverter]::ToUInt16($b, $pe + 20)
-        $parts = for ($i = 0; $i -lt [BitConverter]::ToUInt16($b, $pe + 6); $i++) {
+        $parts = @(for ($i = 0; $i -lt [BitConverter]::ToUInt16($b, $pe + 6); $i++) {
             $s = $first + 40 * $i
             , @([BitConverter]::ToUInt32($b, $s + 12), [Math]::Max([BitConverter]::ToUInt32($b, $s + 8), [BitConverter]::ToUInt32($b, $s + 16)), [BitConverter]::ToUInt32($b, $s + 20))
-        }
+        })
         $at = { param($rva) foreach ($p in $parts) { if ($rva -ge $p[0] -and $rva -lt $p[0] + $p[1]) { return [int]($rva - $p[0] + $p[2]) } } throw 'outside the file' }
         $name = { param($from) $to = [Array]::IndexOf($b, [byte]0, $from); [Text.Encoding]::ASCII.GetString($b, $from, $to - $from) }
         $exports = @(); $needs = @()
@@ -82,7 +82,7 @@ function Get-LibraryKind([IO.FileInfo]$file) {
     $library = Read-Library $file.FullName
     if (-not $library) { return 'broken' }
     if ($library.Exports -contains 'pengvin_mod_entry') { return 'wingvin' }
-    if ($library.Exports -contains 'vise_plugin_init' -or $library.Needs -match '^(vise_core\.dll|ViceHook\.dll)$') { return 'plugin' }
+    if ($library.Exports -contains 'vise_plugin_init' -or $library.Exports -contains 'shvi_plugin_load' -or $library.Needs -match '^(vise_core\.dll|ViceHook\.dll)$') { return 'plugin' }
     if ($library.LateLib -and ($file.Extension -eq '.asi' -or $library.HookApi)) { return 'plugin' }
     if ($file.Extension -eq '.asi' -and $library.HookApi) { return 'plugin' }
     if ($library.Needs -match '^(ScriptHook|Audacity)') { return 'other' }

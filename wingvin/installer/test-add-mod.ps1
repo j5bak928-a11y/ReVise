@@ -145,6 +145,33 @@ try {
     # Free space message formats 2.7 GB as "2.7 GB" (not "31 GB").
     $lowDisk = (& (Join-Path $PSScriptRoot 'add-mod.ps1') -Folder $root -Quiet -Items "$in\ows" -TestFreeBytes ([int64](2.7 * 1GB)) 6>&1 | Out-String)
     Check 'Outfitters low disk space formats 2.7 GB right' ($lowDisk -match 'only 2\.7 GB free')
+    # ScriptHook VI plugins exporting shvi_plugin_load (.asi or .dll) go to user-plugins as .asi.
+    $shviPe = New-Object byte[] 0x600
+    [BitConverter]::GetBytes([uint16]0x5A4D).CopyTo($shviPe, 0)         # MZ
+    [BitConverter]::GetBytes([int32]0x80).CopyTo($shviPe, 60)           # e_lfanew
+    [BitConverter]::GetBytes([uint32]0x4550).CopyTo($shviPe, 0x80)      # PE\0\0
+    [BitConverter]::GetBytes([uint16]0x8664).CopyTo($shviPe, 0x84)      # AMD64
+    [BitConverter]::GetBytes([uint16]1).CopyTo($shviPe, 0x86)           # 1 section
+    [BitConverter]::GetBytes([uint16]0xF0).CopyTo($shviPe, 0x94)        # SizeOfOptionalHeader
+    [BitConverter]::GetBytes([uint16]0x20B).CopyTo($shviPe, 0x98)       # PE32+
+    [BitConverter]::GetBytes([uint32]16).CopyTo($shviPe, 0x104)         # NumberOfRvaAndSizes
+    [BitConverter]::GetBytes([uint32]0x1000).CopyTo($shviPe, 0x108)     # Export Directory RVA
+    [BitConverter]::GetBytes([uint32]0x100).CopyTo($shviPe, 0x10C)      # Export Directory Size
+    # Section header at 0x80 + 24 + 0xF0 = 0x188: VirtualSize=0x400, VirtualAddress=0x1000, SizeOfRawData=0x400, PointerToRawData=0x200
+    [BitConverter]::GetBytes([uint32]0x400).CopyTo($shviPe, 0x190)
+    [BitConverter]::GetBytes([uint32]0x1000).CopyTo($shviPe, 0x194)
+    [BitConverter]::GetBytes([uint32]0x400).CopyTo($shviPe, 0x198)
+    [BitConverter]::GetBytes([uint32]0x200).CopyTo($shviPe, 0x19C)
+    # IMAGE_EXPORT_DIRECTORY at file offset 0x200 (RVA 0x1000): NumberOfNames=1 (+24), AddressOfNames=0x1040 (+32)
+    [BitConverter]::GetBytes([uint32]1).CopyTo($shviPe, 0x218)
+    [BitConverter]::GetBytes([uint32]0x1040).CopyTo($shviPe, 0x220)
+    [BitConverter]::GetBytes([uint32]0x1050).CopyTo($shviPe, 0x240)
+    [Text.Encoding]::ASCII.GetBytes("shvi_plugin_load`0").CopyTo($shviPe, 0x250)
+    New-Item -ItemType Directory -Force -Path "$in\shvi" | Out-Null
+    [IO.File]::WriteAllBytes("$in\shvi\LootGoblin.asi", $shviPe)
+    [IO.File]::WriteAllBytes("$in\shvi\ShviMod.dll", $shviPe)
+    $shviOut = Add "$in\shvi\LootGoblin.asi", "$in\shvi\ShviMod.dll"
+    Check 'ScriptHook VI plugins (.asi and .dll) go to user-plugins as .asi' ((Test-Path -LiteralPath "$data\user-plugins\LootGoblin.asi") -and (Test-Path -LiteralPath "$data\user-plugins\ShviMod.asi") -and $shviOut -notmatch 'not support')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

@@ -1,5 +1,6 @@
 #include <vise/compat/shvi_bridge.hpp>
 
+#include <vise/entity_pools.hpp>
 #include <vise/fault_guard.hpp>
 #include <vise/game_call.hpp>
 #include <vise/hud_hint.hpp>
@@ -392,12 +393,20 @@ void VISE_CALL ShviPluginBridge::vise_shutdown_shim(const vise_host_api_v1* host
         self->unload_fn_();
     }
 
+    std::vector<std::unique_ptr<HookEntry>> hooks_to_drop;
     {
         std::scoped_lock lock(self->state_mutex_);
         self->scripts_.clear();
         self->ticks_.clear();
         self->keys_.clear();
         self->presents_.clear();
+        hooks_to_drop.swap(self->hooks_);
+    }
+    for (auto& entry : hooks_to_drop) {
+        if (entry && entry->hook && entry->hook->installed()) {
+            if (!entry->hook->uninstall())
+                (void)entry->hook->disarm();
+        }
     }
     self->overlay_.clear_all();
     self->input_block_flags_.store(0u, std::memory_order_release);
@@ -487,6 +496,7 @@ void ShviPluginBridge::unregister_all_for_module(void* module) noexcept
     std::vector<vise_handle_t> script_handles;
     std::vector<vise_handle_t> tick_handles;
     std::vector<vise_handle_t> key_handles;
+    std::vector<std::unique_ptr<HookEntry>> hooks_to_drop;
     {
         std::scoped_lock lock(state_mutex_);
         for (auto it = scripts_.begin(); it != scripts_.end();) {
@@ -505,11 +515,25 @@ void ShviPluginBridge::unregister_all_for_module(void* module) noexcept
                 ++it;
             }
         }
+        for (auto it = hooks_.begin(); it != hooks_.end();) {
+            if ((*it)->module == module) {
+                hooks_to_drop.push_back(std::move(*it));
+                it = hooks_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         if (scripts_.empty() && ticks_.empty()) {
             for (const auto& key : keys_)
                 key_handles.push_back(key->handle);
             keys_.clear();
             presents_.clear();
+        }
+    }
+    for (auto& entry : hooks_to_drop) {
+        if (entry && entry->hook && entry->hook->installed()) {
+            if (!entry->hook->uninstall())
+                (void)entry->hook->disarm();
         }
     }
     for (const auto handle : script_handles) {
@@ -799,15 +823,85 @@ int ShviPluginBridge::api_tick_register(void* module, shvi_tick_fn fn, void* use
     return SHVI_OK;
 }
 
-int ShviPluginBridge::api_world_get_all(uint32_t /*kind*/, shvi_entity_ref* /*out*/,
-                                        int /*max*/) noexcept
+int ShviPluginBridge::api_world_get_all(uint32_t kind, shvi_entity_ref* out, int max) noexcept
 {
-    return SHVI_E_UNSUPPORTED;
+    auto* self = current_bridge();
+    if (!self || !self->host_ || !self->host_->invoke_native)
+        return SHVI_E_UNSUPPORTED;
+    int32_t pool_kind = -1;
+    switch (kind) {
+    case SHVI_ENTITY_PED:     pool_kind = 0; break;
+    case SHVI_ENTITY_VEHICLE: pool_kind = 1; break;
+    case SHVI_ENTITY_OBJECT:  pool_kind = 2; break;
+    default:                  return SHVI_E_UNSUPPORTED;
+    }
+    if (max < 0 || (max > 0 && !out))
+        return SHVI_E_INVALID_ARG;
+    const auto* registry = self->core_.native_registry();
+    if (!registry || !registry->contains(vise::core::pool_snapshot_hash) ||
+        !registry->contains(vise::core::pool_snapshot_at_hash)) {
+        return SHVI_E_UNSUPPORTED;
+    }
+
+    vise_native_ctx_v1 snap{};
+    snap.size = sizeof(snap);
+    snap.arg_count = 1u;
+    snap.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(pool_kind));
+    if (self->host_->invoke_native(self->host_->ctx, vise::core::pool_snapshot_hash, &snap) != VISE_OK)
+        return SHVI_E_FAILED;
+    const int total = static_cast<int>(static_cast<int32_t>(snap.returns[0] & 0xFFFFFFFFull));
+    if (total <= 0 || max == 0)
+        return 0;
+
+    const int limit = std::min(total, max);
+    int written = 0;
+    for (int i = 0; i < limit; ++i) {
+        vise_native_ctx_v1 at{};
+        at.size = sizeof(at);
+        at.arg_count = 2u;
+        at.args[0] = static_cast<uint64_t>(static_cast<uint32_t>(pool_kind));
+        at.args[1] = static_cast<uint64_t>(static_cast<uint32_t>(i));
+        if (self->host_->invoke_native(self->host_->ctx, vise::core::pool_snapshot_at_hash, &at) != VISE_OK)
+            break;
+        const uint64_t lo = at.returns[0];
+        const uint64_t hi = at.return_count >= 2u ? at.returns[1] : 0ull;
+        if (lo == 0ull && hi == 0ull)
+            continue;
+        out[written++] = shvi_entity_ref{lo, hi};
+    }
+    return written;
 }
 
-void* ShviPluginBridge::api_entity_ptr(const shvi_entity_ref* /*ref*/) noexcept
+void* ShviPluginBridge::api_entity_ptr(const shvi_entity_ref* ref) noexcept
 {
-    return nullptr;
+    auto* self = current_bridge();
+    if (!self || !self->host_ || !self->host_->target_image || !ref)
+        return nullptr;
+    if (ref->lo == 0ull && ref->hi == 0ull)
+        return nullptr;
+    vise_target_image_info_v1 info{};
+    info.size = sizeof(info);
+    if (self->host_->target_image(self->host_->ctx, &info) != VISE_OK)
+        return nullptr;
+    vise::core::EntityPoolsGame game{};
+    if (!vise::core::resolve_entity_pools(info.base_address, info.image_size, game) || !game.resolve_guid)
+        return nullptr;
+
+    struct GuardedResolve {
+        vise::core::EntityPoolHandle guid{};
+        uintptr_t (VISE_GAME_CALL *fn)(const vise::core::EntityPoolHandle*) = nullptr;
+        uintptr_t result = 0u;
+    };
+    GuardedResolve call{{ref->lo, ref->hi}, game.resolve_guid, 0u};
+    const auto report = vise::core::invoke_guarded(
+        [](void* user) {
+            auto& c = *static_cast<GuardedResolve*>(user);
+            c.result = c.fn(&c.guid);
+        },
+        &call);
+    if (report.faulted || call.result == 0u)
+        return nullptr;
+    return reinterpret_cast<void*>(call.result);
 }
 
 void* ShviPluginBridge::api_static_ptr(uint32_t /*program_hash*/, uint32_t /*module_hash*/,
@@ -1187,17 +1281,87 @@ int ShviPluginBridge::api_game_call(void* function, uint32_t flags, const uint64
     return SHVI_OK;
 }
 
-int ShviPluginBridge::api_game_hook(void* /*module*/, void* /*target*/, void* /*detour*/,
+int ShviPluginBridge::api_game_hook(void* module, void* target, void* detour,
                                     void** original) noexcept
 {
     if (original)
         *original = nullptr;
-    return SHVI_E_UNSUPPORTED;
+    auto* self = current_bridge();
+    if (!self)
+        return SHVI_E_NOT_READY;
+    if (!module || !target || !detour || target == detour)
+        return SHVI_E_INVALID_ARG;
+
+    {
+        std::scoped_lock lock(self->state_mutex_);
+        for (const auto& existing : self->hooks_) {
+            if (existing && existing->target == target)
+                return SHVI_E_INVALID_ARG;
+        }
+    }
+
+    auto entry = std::make_unique<HookEntry>();
+    entry->module = module;
+    entry->target = target;
+    entry->hook = std::make_unique<vise::core::EntryHook>();
+
+    void* tramp = nullptr;
+    const char* reason = nullptr;
+    const auto res = entry->hook->install(target, detour, {}, &tramp, &reason);
+    if (res != vise::core::EntryHookResult::ok) {
+        if (reason)
+            self->core_.log(VISE_LOG_WARN, std::string("shvi game_hook refused: ") + reason);
+        switch (res) {
+        case vise::core::EntryHookResult::bad_address:
+            return SHVI_E_INVALID_ARG;
+        case vise::core::EntryHookResult::unsupported:
+            return SHVI_E_UNSUPPORTED;
+        default:
+            return SHVI_E_FAILED;
+        }
+    }
+    if (original)
+        *original = tramp;
+
+    std::scoped_lock lock(self->state_mutex_);
+    try {
+        self->hooks_.push_back(std::move(entry));
+    } catch (...) {
+        if (!entry->hook->uninstall())
+            (void)entry->hook->disarm();
+        if (original)
+            *original = nullptr;
+        return SHVI_E_FAILED;
+    }
+    return SHVI_OK;
 }
 
-int ShviPluginBridge::api_game_unhook(void* /*target*/) noexcept
+int ShviPluginBridge::api_game_unhook(void* target) noexcept
 {
-    return SHVI_E_UNSUPPORTED;
+    auto* self = current_bridge();
+    if (!self)
+        return SHVI_E_NOT_READY;
+    if (!target)
+        return SHVI_E_INVALID_ARG;
+
+    std::unique_ptr<HookEntry> removed;
+    {
+        std::scoped_lock lock(self->state_mutex_);
+        for (auto it = self->hooks_.begin(); it != self->hooks_.end(); ++it) {
+            if (*it && (*it)->target == target) {
+                removed = std::move(*it);
+                self->hooks_.erase(it);
+                break;
+            }
+        }
+    }
+    if (!removed)
+        return SHVI_E_INVALID_ARG;
+    if (removed->hook && removed->hook->installed()) {
+        if (!removed->hook->uninstall())
+            (void)removed->hook->disarm();
+    }
+    return SHVI_OK;
 }
 
 } // namespace vise::compat

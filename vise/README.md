@@ -13,7 +13,7 @@ Based on [upstream v1.2.0](https://github.com/letilav0/VISE/tree/bfa75e3b29f73e7
 
 ## What it provides
 
-- Hosts Luau 0.748 scripts and native VISE C/C++ plugins (ABI 1.11).
+- Hosts Luau 0.748 scripts, native VISE C/C++ plugins (ABI 1.11), and ScriptHook-VI plugins (ABI 1.0–1.14, `shvi_plugin_load`).
 - Shared in-title phone **Apps** folder for phone-based mods, plus native 3D phone contacts, Messages app 2-way SMS/calls (`PhoneComms`), shared Social Feed (`VISE::_SOCIAL_*`), and up to 64 shared UI pictures.
 - The title's own phone notifications (including light SMS bubbles that open straight into the sender's chatroom on `[↑]`), incoming calls (`[↑]` answers), live phone tile notification dots (`vise.gameui.phone.app_dot`), and handset tasks with their sounds, for scripts that use `PhoneComms`. Where the title's notification can't be used, VISE draws a notice card instead.
 - Two `vise.ini` switches for when another mod needs the same hooks: `game_ui_phone = false` leaves the title's phone alone, `game_ui_text = false` its text lookup.

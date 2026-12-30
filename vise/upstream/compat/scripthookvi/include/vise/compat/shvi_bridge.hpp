@@ -2,6 +2,7 @@
 
 #include <shvi/shvi.h>
 #include <vise.h>
+#include <vise/entry_hook.hpp>
 #include <vise/offline_core.hpp>
 
 #include "compat_overlay.hpp"
@@ -73,6 +74,12 @@ private:
     struct PresentEntry {
         shvi_present_fn fn = nullptr;
         void* user = nullptr;
+    };
+
+    struct HookEntry {
+        void* module = nullptr;
+        void* target = nullptr;
+        std::unique_ptr<vise::core::EntryHook> hook;
     };
 
     static ShviPluginBridge* current_bridge() noexcept;
@@ -158,6 +165,7 @@ private:
     std::vector<std::unique_ptr<TickEntry>> ticks_;
     std::vector<std::unique_ptr<KeyEntry>> keys_;
     std::vector<PresentEntry> presents_;
+    std::vector<std::unique_ptr<HookEntry>> hooks_;
     std::atomic<uint32_t> input_block_flags_{0u};
     bool registered_globally_ = false;
 };
