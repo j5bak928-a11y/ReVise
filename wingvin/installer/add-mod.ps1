@@ -4,10 +4,11 @@
 #   -Plan                                            only say what it would do
 param([string]$Folder, [string[]]$Items, [switch]$Quiet, [switch]$Plan)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing, System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression.FileSystem
 $source = $PSScriptRoot
 $title = 'Add mod to ReVISE'
 . (Join-Path $PSScriptRoot 'wingvin.ps1')
+. (Join-Path $PSScriptRoot 'add-mod-window.ps1')
 
 # VISE's own parts, which ReVISE has built in, and the start-up files of other loaders.
 $builtIn = 'vise-luau', 'vise-menu', 'vise-vfs', 'vise-textures', 'vise-console', 'vise-mnk', 'vise_core', 'ViceHook'
@@ -203,6 +204,7 @@ function Copy-Work($work, [string]$mods) {
     $backup = Join-Path $mods ('.pengvin\data\vise\replaced\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     $kept = 0; $replaced = 0
     foreach ($file in $work.Files) {
+        Update-Window
         if (Test-Path -LiteralPath $file.To) {
             if ((Get-FileHash -LiteralPath $file.To).Hash -eq (Get-FileHash -LiteralPath $file.From).Hash) { continue }
             if ($settings -contains [IO.Path]::GetExtension($file.To) -and [IO.Path]::GetFileName($file.To) -notin 'mod.toml', 'vise.mod.json') { $kept++; continue }
@@ -217,31 +219,37 @@ function Copy-Work($work, [string]$mods) {
     }
     foreach ($id in $work.Enable) { Enable-Mod $mods $id }
     $text = ''
-    if ($kept) { $text += "`n`nYour own settings were kept ($kept files)." }
-    if ($replaced) { $text += "`n`n$replaced older files were replaced. They are kept in:`n$backup" }
-    return $text
+    if ($kept) { $text += "Your own settings were kept.`n" }
+    if ($replaced) { $text += "Older files are kept in $backup" }
+    return $text.Trim()
 }
 
-function Add-Mods([string[]]$paths, [string]$root) {
+# Looks at the mods; what was unpacked for it stays in .Temp until Close-Plan.
+function Open-Plan([string[]]$paths, [string]$root) {
     $mods = Join-Path $root 'mods'
     if (-not (Test-Path -LiteralPath (Join-Path $mods 'vise\vise.dll'))) { throw 'ReVISE is not in this WingVIn yet. Start "Install ReVISE.bat" first.' }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('revise-mod-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temp | Out-Null
+    try { return [pscustomobject]@{ Work = Get-Work $paths $mods $temp; Mods = $mods; Temp = $temp } }
+    catch { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue; throw }
+}
+
+function Close-Plan($plan) { if ($plan) { Remove-Item -LiteralPath $plan.Temp -Recurse -Force -ErrorAction SilentlyContinue } }
+
+# Without a window.
+function Add-Mods([string[]]$paths, [string]$root) {
+    $open = Open-Plan $paths $root
     try {
-        $work = Get-Work $paths $mods $temp
-        $notes = if ($work.Notes.Count) { "`n`nNot added:`n- " + (($work.Notes | Select-Object -Unique) -join "`n- ") } else { '' }
-        if ($Plan) { $work.Files | ForEach-Object { $_.To.Substring($mods.Length + 1) }; $work.Notes | ForEach-Object { "NOTE $_" }; return }
-        if (-not $work.Mods.Count) { [void](Show-Text "Nothing was added.$notes" 'OK' 'Warning'); return }
-        $list = '- ' + (@($work.Mods | Select-Object -First 15) -join "`n- ")
-        if ($work.Mods.Count -gt 15) { $list += "`n- and $($work.Mods.Count - 15) more" }
-        if ((Show-Text "Add to ReVISE?`n`n$list$notes`n`nMods can do anything on your PC that you can do. Only add mods from people you trust." 'OKCancel' 'Question') -ne 'OK') { return }
-        while (@(Get-RunningFolder) -contains $root) {
-            if ($Quiet) { throw 'WingVIn is open. Close it first.' }
-            if ((Show-Text 'WingVIn is open. Save your game, close WingVIn, then press Retry.' 'RetryCancel' 'Warning') -ne 'Retry') { return }
+        $work = $open.Work
+        if ($Plan) { $work.Files | ForEach-Object { $_.To.Substring($open.Mods.Length + 1) } }
+        if (-not $Plan -and $work.Mods.Count) {
+            if (@(Get-RunningFolder) -contains $root) { throw 'WingVIn is open. Close it first.' }
+            $more = Copy-Work $work $open.Mods
+            $work.Mods | ForEach-Object { "ADDED $_" }
+            if ($more) { $more }
         }
-        $more = Copy-Work $work $mods
-        [void](Show-Text "Added. Start WingVIn to play with it.$more")
-    } finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+        $work.Notes | Select-Object -Unique | ForEach-Object { "NOTE $_" }
+    } finally { Close-Plan $open }
 }
 
 # What was dropped on the .bat file, from the command line of the window it runs in: cmd itself changes some names.
@@ -251,22 +259,6 @@ function Get-Dropped {
     $at = $line.IndexOf('Add mod to ReVISE.bat', [StringComparison]::OrdinalIgnoreCase)
     if ($at -lt 0) { return }
     [regex]::Matches($line.Substring($at + 'Add mod to ReVISE.bat'.Length).TrimStart('"'), '"([^"]+)"|([^\s"]+)') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Where-Object { [IO.Path]::IsPathRooted($_) }
-}
-
-function Show-Window([string]$root) {
-    $form = New-Object System.Windows.Forms.Form -Property @{ Text = $title; Width = 460; Height = 300; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; AllowDrop = $true; Font = New-Object System.Drawing.Font 'Segoe UI', 10 }
-    $label = New-Object System.Windows.Forms.Label -Property @{ Text = "Drop mods here`n`nZIP, folder, .asi, .dll or .luau"; Dock = 'Fill'; TextAlign = 'MiddleCenter' }
-    $button = New-Object System.Windows.Forms.Button -Property @{ Text = 'Choose files...'; Dock = 'Bottom'; Height = 40 }
-    $where = New-Object System.Windows.Forms.Label -Property @{ Text = "WingVIn: $root"; Dock = 'Top'; Height = 32; TextAlign = 'MiddleCenter'; AutoEllipsis = $true }
-    $form.Controls.AddRange(@($label, $button, $where))
-    $run = { param($paths) try { Add-Mods $paths $root } catch { [void](Show-Text $_.Exception.Message 'OK' 'Error') } }
-    $form.Add_DragEnter({ if ($_.Data.GetDataPresent('FileDrop')) { $_.Effect = 'Copy' } })
-    $form.Add_DragDrop({ & $run ([string[]]$_.Data.GetData('FileDrop')) })
-    $button.Add_Click({
-        $dialog = New-Object System.Windows.Forms.OpenFileDialog -Property @{ Multiselect = $true; Filter = 'Mods|*.zip;*.asi;*.dll;*.luau|All files|*.*' }
-        if ($dialog.ShowDialog() -eq 'OK') { & $run $dialog.FileNames }
-    })
-    [void]$form.ShowDialog()
 }
 
 try {
@@ -279,8 +271,8 @@ try {
     }
     if (-not (Test-WingVIn $Folder)) { throw "There is no WingVIn.exe in $Folder" }
     $Folder = (Get-Item -LiteralPath $Folder).FullName
-    if (-not $Items -and -not $Quiet) { $Items = @(Get-Dropped) }
-    if ($Items) { Add-Mods $Items $Folder } elseif (-not $Quiet) { Show-Window $Folder }
+    if (-not $Items -and -not $Quiet -and -not $Plan) { $Items = @(Get-Dropped) }
+    if ($Quiet -or $Plan) { if ($Items) { Add-Mods $Items $Folder } } else { Show-Window $Folder $Items }
     exit 0
 } catch {
     [void](Show-Text "The mod was not added.`n`n$($_.Exception.Message)" 'OK' 'Error')

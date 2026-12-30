@@ -14,7 +14,7 @@ function Install-ReVISE([string]$root) {
     if ([IO.Path]::GetFullPath($target).TrimEnd('\') -ne [IO.Path]::GetFullPath($source).TrimEnd('\')) {
         foreach ($file in Get-ChildItem -LiteralPath $source -File -Recurse) {
             $name = $file.FullName.Substring($source.TrimEnd('\').Length + 1)
-            if ($name -in 'install.ps1', 'wingvin.ps1', 'add-mod.ps1') { continue }
+            if ($name -in 'install.ps1', 'wingvin.ps1', 'add-mod.ps1', 'add-mod-window.ps1') { continue }
             $to = Join-Path $target $name
             New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
             Copy-Item -LiteralPath $file.FullName -Destination $to -Force
