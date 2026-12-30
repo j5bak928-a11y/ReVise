@@ -369,9 +369,16 @@
     X(int, phoneContacts, (VhPhoneContact* out, int cap), (out, cap)) \
     X(int, phoneSims, (VhPhoneSim* out, int cap), (out, cap)) \
     X(int, phoneSimThreads, (uint32_t sim, uint32_t* out, int cap), (sim, out, cap)) \
-    X(int, phoneCall, (VhPhoneCall* out), (out))
+    X(int, phoneCall, (VhPhoneCall* out), (out)) \
+    X(BOOL, gravitySet, (HMODULE module, float strength), (module, strength)) \
+    X(BOOL, gravityReset, (HMODULE module), (module)) \
+    X(float, gravityGet, (void), ()) \
+    X(int, getHookKeyName, (int which, char* out, int cap), (which, out, cap)) \
+    X(int, getHookKeyDefault, (int which), (which)) \
+    X(BOOL, resetHookKeys, (void), ()) \
+    X(void, passHookKeys, (int ms), (ms))
 
-#define VISE_VH_DISPATCH_V1_COUNT 351u
+#define VISE_VH_DISPATCH_V1_COUNT 358u
 
 typedef struct vise_vh_dispatch_v1 {
     uint32_t size;  /* sizeof the table libvise.so filled */

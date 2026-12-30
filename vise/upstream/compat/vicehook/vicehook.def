@@ -356,3 +356,10 @@ EXPORTS
     phoneSims @354
     phoneSimThreads @355
     phoneCall @356
+    gravitySet @357
+    gravityReset @358
+    gravityGet @359
+    getHookKeyName @360
+    getHookKeyDefault @361
+    resetHookKeys @362
+    passHookKeys @363

@@ -192,7 +192,7 @@ bool ini_set(const std::filesystem::path& file, const wchar_t* section, const wc
         const std::string want_key = narrow(key);
         if (want_section.empty() || want_key.empty())
             return false;
-        const std::string entry = want_key + "=" + narrow(value);
+        const std::string entry = value ? want_key + "=" + narrow(value) : std::string{}; // null takes the key out
         std::vector<std::string> lines = read_lines(file);
         bool in_section = false;
         bool written = false;
@@ -212,10 +212,15 @@ bool ini_set(const std::filesystem::path& file, const wchar_t* section, const wc
                 continue;
             const auto eq = lines[i].find('=');
             if (eq != std::string::npos && same_name(trim(std::string_view(lines[i]).substr(0, eq)), want_key)) {
-                lines[i] = entry;
+                if (value)
+                    lines[i] = entry;
+                else
+                    lines.erase(lines.begin() + static_cast<std::ptrdiff_t>(i));
                 written = true;
             }
         }
+        if (!written && !value)
+            return true; // it is not there
         if (!written) {
             if (found_section) {
                 // After the section's last non-blank line.

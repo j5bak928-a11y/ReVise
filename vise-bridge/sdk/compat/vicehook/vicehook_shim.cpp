@@ -1,6 +1,6 @@
 // PengVIn port: link this file into a ViceHook plugin rebuilt as a Linux .so.
 //
-// It defines every ViceHook export (351, as ViceHook.dll exports them) as a hidden function that
+// It defines every ViceHook export (358, as ViceHook.dll exports them) as a hidden function that
 // calls libvise.so through the table VISE binds with vise_vh_shim_bind (see dispatch.h). Hidden,
 // so two plugins never take each other's copies and the names never reach other mods.
 //

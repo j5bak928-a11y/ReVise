@@ -607,6 +607,20 @@ typedef struct VhPhoneCall {
 VH_STATIC_ASSERT(sizeof(VhPhoneCall) == 52, "VhPhoneCall ABI size");
 VH_API int phoneCall(VhPhoneCall* out);
 
+/* Gravity in m/s2 (0.37.0): the game's own is 9.8, gravitySet takes 1.6 to 9.8. Script thread. The last plugin that set it
+ * holds it, only that one can reset it, and it goes back to 9.8 when that plugin goes. gravityGet: any thread, 0 when unknown. */
+VH_API BOOL gravitySet(HMODULE module, float strength);
+VH_API BOOL gravityReset(HMODULE module);
+VH_API float gravityGet(void);
+
+/* For a menu that changes ViceHook's own keys (0.38.0). getHookKeyName: UTF-8, returns the length needed. getHookKeyDefault: 0 for
+ * none, -1 for an unknown key. resetHookKeys: script thread. passHookKeys: for the next ms (at most 1000, 0 ends it) presses of
+ * the two keys go to the keyboard handlers and do nothing else. */
+VH_API int getHookKeyName(int which, char* out, int cap);
+VH_API int getHookKeyDefault(int which);
+VH_API BOOL resetHookKeys(void);
+VH_API void passHookKeys(int ms);
+
 /* Optional plugin export: extern "C" __declspec(dllexport) void ViceHookOnLoad(void);
  * Called outside the loader lock. Register a script fiber for native calls. */
 

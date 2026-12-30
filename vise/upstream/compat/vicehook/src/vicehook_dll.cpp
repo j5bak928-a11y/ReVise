@@ -68,7 +68,7 @@
 
 namespace {
 
-constexpr uint32_t kCompatHookVersion = 0x002200u;
+constexpr uint32_t kCompatHookVersion = 0x002600u;
 constexpr uint32_t kStoryBuild = 1794606036u;
 constexpr uint32_t kWalletPathset = 0x96F2DE61u;
 constexpr int64_t kStoryCashDelta = 250000;
@@ -96,6 +96,9 @@ int vh_parity_feature(const char* name) noexcept;
 void vh_parity_tick() noexcept;
 void vh_parity_cleanup(HMODULE owner) noexcept;
 void vh_parity_shutdown() noexcept;
+void vh0380_tick() noexcept;
+void vh0380_cleanup(HMODULE owner) noexcept;
+int vh0380_feature(const char* name) noexcept;
 void vh_parity_on_layer_freed(int layer) noexcept;
 void vh_parity_note_outfit_applied(Ped ped) noexcept;
 void vh0340_sync_pad_suppress_mask(bool nav_active) noexcept;
@@ -222,6 +225,8 @@ struct ViceHookRuntime {
     std::atomic<uint64_t> keyboard_block_armed_ms{0u};
     std::array<std::atomic_bool, 256> blocked_keys{};
     std::array<int, VH_KEY_COUNT> hook_keys{0, VK_SCROLL};
+    std::atomic<uint64_t> hook_keys_passed_until_ms{0u}; // passHookKeys: until then they go to the handlers and do nothing else
+    bool reload_key_passed = false; // the handlers got the reload key's press, so they get its release too
     bool perf_log = false;
     std::chrono::steady_clock::time_point perf_since{};
     std::chrono::nanoseconds perf_ticks{};
@@ -669,6 +674,7 @@ void VISE_CALL bridge_tick(void* /*user*/, double dt_seconds) noexcept
     extended_tick();
     wave3_tick();
     vh0340_tick(dt_seconds);
+    vh0380_tick();
     phone_screen_render_tick();
     const auto extended_done = std::chrono::steady_clock::now();
     rt.overlay.commit_frame();
@@ -1009,6 +1015,7 @@ void dispatch_key(uint32_t vk_code, int32_t down, uint32_t modifiers) noexcept
     bool was_down = false;
     bool live = false;
     bool reload = false;
+    bool deliver = true;
     {
         std::scoped_lock lock(rt.mutex);
         live = rt.services.live_game != 0;
@@ -1024,8 +1031,14 @@ void dispatch_key(uint32_t vk_code, int32_t down, uint32_t modifiers) noexcept
         if (live && !in_view)
             return;
         if (vk_code && vk_code == static_cast<uint32_t>(rt.hook_keys[VH_KEY_RELOAD])) {
-            reload = down && !was_down && !(modifiers & VISE_KEY_MOD_REPEAT);
-        } else {
+            const bool pass = down != 0
+                ? GetTickCount64() < rt.hook_keys_passed_until_ms.load(std::memory_order_acquire)
+                : rt.reload_key_passed;
+            rt.reload_key_passed = pass && down != 0;
+            reload = !pass && down && !was_down && !(modifiers & VISE_KEY_MOD_REPEAT);
+            deliver = pass;
+        }
+        if (deliver) {
             try {
                 handlers = rt.key_handlers;
             } catch (...) {
@@ -1291,6 +1304,7 @@ void VISE_CALL before_unload(void* module)
     wave3_cleanup(mod);
     vh0340_cleanup(mod);
     vh_parity_cleanup(mod);
+    vh0380_cleanup(mod);
 
     unbind_owned_native_watches(rt, mod, false);
     wait_watch_calls_idle();
@@ -1623,6 +1637,8 @@ int probe_hook_feature(const char* name) noexcept
         return runtime().canonical_name ? ext034 : 0;
     if (const int parity = vh_parity_feature(name); parity != -2)
         return runtime().canonical_name ? parity : 0;
+    if (const int ext038 = vh0380_feature(name); ext038 != -2)
+        return runtime().canonical_name ? ext038 : 0;
     static constexpr const char* exports[] = {
 #define VH_EXPORT(symbol, since) #symbol,
 #include "../exports0200.inc"
@@ -1731,7 +1747,7 @@ VISE_PLUGIN_EXPORT vise_status_t VISE_CALL vise_compat_vicehook_init(
         return VISE_ERR_ABI_MISMATCH;
 
     static constexpr char kName[] = "vise-compat-vicehook";
-    static constexpr char kVersion[] = "0.34.0-compat";
+    static constexpr char kVersion[] = "0.38.0-compat";
     static constexpr char kAuthor[] = "VISE";
 
     info->size = sizeof(vise_plugin_info_v1);
@@ -1844,6 +1860,7 @@ VISE_PLUGIN_EXPORT void VISE_CALL vise_compat_vicehook_shutdown(const vise_host_
     wave3_cleanup(nullptr);
     vh0340_shutdown();
     vh_parity_shutdown();
+    vh0380_cleanup(nullptr);
 
     std::scoped_lock lock(rt.mutex);
     if (rt.host)
@@ -1916,6 +1933,7 @@ VISE_PLUGIN_EXPORT int VISE_CALL vise_compat_vicehook_configure(
         wave3_cleanup(nullptr);
         vh0340_shutdown();
         vh_parity_shutdown();
+        vh0380_cleanup(nullptr);
     }
     rt.raster.stop(); // restarted on the next tick if the new services can show its pictures
     std::scoped_lock lock(rt.mutex);
@@ -3226,7 +3244,7 @@ VH_API int getPatterns(char* out, int cap)
 
 VH_API int getHookBuild(char* out, int cap)
 {
-    return copy_text("0.34.0 dev " VISE_VH_REVISION " (VISE)", out, cap);
+    return copy_text("0.38.0 dev " VISE_VH_REVISION " (VISE)", out, cap);
 }
 
 VH_API void pluginsReload(void)
@@ -5066,6 +5084,7 @@ VH_API int getFlowActiveNodes(uint32_t* out, int cap)
 #include "vh_wave3.inc"
 #include "vh_0340.inc"
 #include "vh_0340_parity.inc"
+#include "vh_0380.inc"
 
 #ifdef VISE_VH_PENGVIN
 // PengVIn port: mouse_proc's work for one on_mouse report. A report carries the buttons held, so
