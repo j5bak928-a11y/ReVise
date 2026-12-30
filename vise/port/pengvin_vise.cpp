@@ -2677,6 +2677,14 @@ void init_game_ui_runtime(uint64_t base, uint32_t image_size, const char* script
             vise::core::game_ui_settings_hook_install(count_tramp, change_tramp);
             g_game_ui->game.settings_value_change =
                 reinterpret_cast<void (VISE_GAME_CALL *)(void*, void*)>(change_tramp);
+            g_game_ui->settings_tab.store(g_core_config.settings_tab, std::memory_order_release);
+            if (g_core_config.settings_tab != 0x8CB118F1u) {
+                char line[96]{};
+                std::snprintf(line, sizeof(line),
+                              "game ui settings rows: section goes on Settings tab 0x%08X (vise.ini settings_tab)",
+                              static_cast<unsigned>(g_core_config.settings_tab));
+                log_msg(VISE_LOG_INFO, line);
+            }
             vise::core::game_ui_set_settings_ready(*g_game_ui, true);
             g_game_ui_hooks.push_back(at(0x239E0A0u));
             g_game_ui_hooks.push_back(at(0x23A7A20u));
