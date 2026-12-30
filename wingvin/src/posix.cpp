@@ -355,7 +355,8 @@ int fsync(int fd)
 namespace {
 std::mutex g_near_mutex;
 std::vector<void*> g_near;       // g_near_mutex: pieces of address space kept, each its own reservation
-std::vector<void*> g_near_below; // g_near_mutex: the same, from just below the title
+std::vector<void*> g_near_below; // g_near_mutex: the same, from just below the title, for the plugins
+std::vector<void*> g_near_above; // g_near_mutex: the same, above it: some plugins look for memory only there
 
 constexpr uintptr_t near_piece = 64u << 10;
 
@@ -382,7 +383,7 @@ void keep_down(std::vector<void*>& list, uintptr_t at, uintptr_t lowest, size_t 
 size_t wingvin_near_keep(uintptr_t base, size_t size, size_t pieces) noexcept
 {
     constexpr uintptr_t reach = uintptr_t{1} << 31, margin = 1u << 20;
-    constexpr size_t below = 192u;
+    constexpr size_t below = 192u, above = 64u;
     try {
         std::lock_guard lock(g_near_mutex);
         if (!g_near.empty())
@@ -391,6 +392,7 @@ size_t wingvin_near_keep(uintptr_t base, size_t size, size_t pieces) noexcept
         keep_down(g_near_below, base, lowest, below);
         // From the far end down: the title and Windows fill the space from below.
         keep_down(g_near, base + reach - margin, lowest, pieces);
+        keep_down(g_near_above, base + reach - margin, base + size, above);
         return g_near.size();
     } catch (...) {
         return 0u;
@@ -401,12 +403,14 @@ bool wingvin_near_find(uintptr_t at, uintptr_t* piece, size_t* length) noexcept
 {
     const uintptr_t start = at & ~(near_piece - 1u);
     std::lock_guard lock(g_near_mutex);
-    for (void* const kept : g_near_below) {
-        if (reinterpret_cast<uintptr_t>(kept) != start)
-            continue;
-        *piece = start;
-        *length = near_piece;
-        return true;
+    for (const auto* const list : {&g_near_below, &g_near_above}) {
+        for (void* const kept : *list) {
+            if (reinterpret_cast<uintptr_t>(kept) != start)
+                continue;
+            *piece = start;
+            *length = near_piece;
+            return true;
+        }
     }
     return false;
 }
@@ -414,11 +418,13 @@ bool wingvin_near_find(uintptr_t at, uintptr_t* piece, size_t* length) noexcept
 bool wingvin_near_release(uintptr_t piece) noexcept
 {
     std::lock_guard lock(g_near_mutex);
-    for (auto it = g_near_below.begin(); it != g_near_below.end(); ++it) {
-        if (reinterpret_cast<uintptr_t>(*it) != piece)
-            continue;
-        g_near_below.erase(it);
-        return VirtualFree(reinterpret_cast<void*>(piece), 0, MEM_RELEASE) != 0;
+    for (auto* const list : {&g_near_below, &g_near_above}) {
+        for (auto it = list->begin(); it != list->end(); ++it) {
+            if (reinterpret_cast<uintptr_t>(*it) != piece)
+                continue;
+            list->erase(it);
+            return VirtualFree(reinterpret_cast<void*>(piece), 0, MEM_RELEASE) != 0;
+        }
     }
     return false;
 }

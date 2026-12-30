@@ -22,7 +22,8 @@ make vise-vfs.asi vise_vfs_
 sdk=../vise-bridge/sdk
 x86_64-w64-mingw32-clang++ -std=c++20 -O2 -fms-extensions -c -I include -I $sdk/compat -I $sdk/compat/vicehook -I $sdk/include \
     -include include/wingvin_port.h -o "$tmp/vh.o" $sdk/compat/vicehook/vicehook_shim.cpp
-{ echo 'LIBRARY "ViceHook.dll"'; echo EXPORTS; llvm-nm --defined-only "$tmp/vh.o" | awk '$2=="T"{print "  "$3}'; } > "$tmp/vh.def"
-x86_64-w64-mingw32-clang++ -shared -static -Wl,--no-insert-timestamp -o "$out/ViceHook.dll" "$tmp/vh.o" "$tmp/vh.def"
+x86_64-w64-mingw32-clang++ -std=c++20 -O2 -fms-extensions -c -o "$tmp/tls.o" src/vicehook_tls.cpp # the title's data of a thread
+{ echo 'LIBRARY "ViceHook.dll"'; echo EXPORTS; llvm-nm --defined-only "$tmp/vh.o" | awk '$2=="T"{print "  "$3}'; echo "  vise_vh_share_tls"; } > "$tmp/vh.def"
+x86_64-w64-mingw32-clang++ -shared -static -Wl,--no-insert-timestamp -o "$out/ViceHook.dll" "$tmp/vh.o" "$tmp/tls.o" "$tmp/vh.def"
 echo "ViceHook.dll: $(llvm-readobj --coff-exports "$out/ViceHook.dll" | grep -c Name:) exports, needs$(llvm-readobj --coff-imports "$out/ViceHook.dll" | awk '/^  Name:/{printf " %s",$2}')"
 rm -r "$tmp"

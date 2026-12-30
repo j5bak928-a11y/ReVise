@@ -8,6 +8,7 @@
 
 #ifdef _WIN32
 #include <wingvin_near.h>
+#include <wingvin_plugins.h>
 #include <wingvin_region.h>
 #endif
 
@@ -109,6 +110,25 @@ bool regions_query(uintptr_t ctx, uintptr_t addr, pengvin_memory_region_t* out)
     out->kind = seen.kind;
     return true;
 }
+
+// For the plugins' VirtualQuery (wingvin_plugins.h).
+bool title_memory(uintptr_t at, wingvin_region_t& out) noexcept
+{
+    pengvin_memory_region_t seen{};
+    seen.size = sizeof(seen);
+    if (!g_real.regions.query(g_real.regions.ctx, at, &seen) || seen.owner != PENGVIN_REGION_OWNER_TITLE ||
+        seen.state == PENGVIN_MEM_FREE)
+        return false;
+    out = {};
+    out.base = seen.base;
+    out.end = seen.base + static_cast<uintptr_t>(seen.region_size);
+    out.allocation_base = seen.allocation_base;
+    out.state = seen.state;
+    out.protect = seen.protect;
+    out.allocation_protect = seen.allocation_protect;
+    out.kind = seen.kind;
+    return true;
+}
 #endif
 
 template <typename Fn>
@@ -141,6 +161,8 @@ const pengvin_host_api_t* pengvin_vise_host_catching_faults(const pengvin_host_a
     stand_aside(copy.code.near_alloc, &near_alloc);
     stand_aside(copy.hooks.alloc_near_stub, &alloc_near_stub);
     stand_aside(copy.regions.query, &regions_query);
+    if (copy.regions.query)
+        wingvin_plugins_title_memory(&title_memory);
     // The title's image, also when this host does not say yet where it is (1.0.2.1 with its fixed base).
     (void)wingvin_near_keep(host->title_base ? static_cast<uintptr_t>(host->title_base) : uintptr_t{0x140000000},
                             host->title_image_size ? host->title_image_size : size_t{0x0B200000}, kNearPieces);

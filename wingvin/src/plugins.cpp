@@ -23,6 +23,8 @@ struct Range {
 Range g_plugins[256];              // the loaded plugins; a free slot has base 0
 wchar_t g_folder[1024];            // lower case, ends with a backslash
 void (*g_line)(const char*) = nullptr;
+std::atomic<bool (*)(uintptr_t, wingvin_region_t&) noexcept> g_title_memory{nullptr};
+constexpr uintptr_t title_space_end = uintptr_t{1} << 37;
 
 // Pages where a plugin read in vain, and when: a second try there does not wait again.
 struct Missing {
@@ -66,6 +68,48 @@ LPVOID WINAPI plugin_heap_realloc(HANDLE heap, DWORD flags, LPVOID block, SIZE_T
     return ask_again(bytes, [=] { return HeapReAlloc(heap, flags, block, bytes); });
 }
 
+// Whether Windows' answer for an address can be a part of the title's own memory: a view, or reserved space that goes on
+// where a view ends. WingVIn needs milliseconds to answer for any other reserved space.
+bool may_be_title(const MEMORY_BASIC_INFORMATION& at) noexcept
+{
+    if (at.State == MEM_COMMIT)
+        return at.Type == MEM_MAPPED;
+    MEMORY_BASIC_INFORMATION before{};
+    return at.State == MEM_RESERVE && at.AllocationBase &&
+           VirtualQuery(static_cast<const char*>(at.AllocationBase) - 1, &before, sizeof(before)) == sizeof(before) &&
+           before.State == MEM_COMMIT && before.Type == MEM_MAPPED;
+}
+
+// The time WingVIn may take for one thread's questions: 200 ms in a second. A search of the title's heap stays far below
+// it; a walk over all memory goes on with Windows' own answers instead of holding the game for many seconds.
+class AskingTime {
+public:
+    bool left() noexcept
+    {
+        const ULONGLONG now = GetTickCount64();
+        if (now - since_ >= 1000) {
+            since_ = now;
+            spent_ = 0;
+        }
+        return spent_ < limit();
+    }
+    void add(LONGLONG ticks) noexcept { spent_ += ticks; }
+
+private:
+    static LONGLONG limit() noexcept
+    {
+        static const LONGLONG ticks = [] {
+            LARGE_INTEGER second{};
+            QueryPerformanceFrequency(&second);
+            return second.QuadPart / 5;
+        }();
+        return ticks;
+    }
+    ULONGLONG since_ = 0;
+    LONGLONG spent_ = 0;
+};
+thread_local AskingTime t_asking;
+
 SIZE_T WINAPI plugin_query(LPCVOID address, PMEMORY_BASIC_INFORMATION out, SIZE_T size)
 {
     const SIZE_T got = VirtualQuery(address, out, size);
@@ -78,6 +122,26 @@ SIZE_T WINAPI plugin_query(LPCVOID address, PMEMORY_BASIC_INFORMATION out, SIZE_
         out->RegionSize = piece + length - reinterpret_cast<uintptr_t>(out->BaseAddress);
         out->State = MEM_FREE;
         out->Protect = PAGE_NOACCESS;
+        return got;
+    }
+    const auto ask = g_title_memory.load(std::memory_order_acquire);
+    if (ask && got >= sizeof(*out) && reinterpret_cast<uintptr_t>(address) < title_space_end &&
+        may_be_title(*out) && t_asking.left()) {
+        wingvin_region_t seen{};
+        LARGE_INTEGER from{}, to{};
+        QueryPerformanceCounter(&from);
+        const bool known = ask(reinterpret_cast<uintptr_t>(address), seen);
+        QueryPerformanceCounter(&to);
+        t_asking.add(to.QuadPart - from.QuadPart);
+        if (known) {
+            out->BaseAddress = reinterpret_cast<void*>(seen.base);
+            out->AllocationBase = reinterpret_cast<void*>(seen.allocation_base);
+            out->AllocationProtect = seen.allocation_protect;
+            out->RegionSize = seen.end - seen.base;
+            out->State = seen.state;
+            out->Protect = seen.protect;
+            out->Type = seen.kind;
+        }
     }
     return got;
 }
@@ -226,6 +290,11 @@ VOID CALLBACK on_library(ULONG reason, const Loaded* library, void*)
         g_line(text);
     }
 }
+}
+
+void wingvin_plugins_title_memory(bool (*ask)(uintptr_t, wingvin_region_t&) noexcept) noexcept
+{
+    g_title_memory.store(ask, std::memory_order_release);
 }
 
 void wingvin_plugins_watch(const wchar_t* folder, void (*line)(const char*)) noexcept

@@ -35,6 +35,9 @@ int main(int, char** argv)
     const size_t kept = wingvin_near_keep(base, 0xB200000, 64);
     uintptr_t piece = 0, at = base; size_t n = 0;
     while (at > base - 0x40000000 && !wingvin_near_find(at - 1, &piece, &n)) at -= 0x10000;
+    uintptr_t over = 0, up = base + 0xB200000;
+    while (up < base + 0x80000000 && !wingvin_near_find(up, &over, &n)) up += 0x10000;
+    std::printf("piece above the title: %llx\n", (unsigned long long)over);
     void* const bad = VirtualAlloc(nullptr, 0x10000, MEM_RESERVE, PAGE_NOACCESS);
     void* const low = VirtualAlloc(reinterpret_cast<void*>(0x500000000), 0x10000, MEM_RESERVE, PAGE_NOACCESS);
     wchar_t t[32]; swprintf(t, 32, L"%llx", (unsigned long long)piece); SetEnvironmentVariableW(L"NEAR_PIECE", t);
@@ -55,7 +58,7 @@ int main(int, char** argv)
     std::printf("kept %zu, piece %llx, seen free %d, got %p, bad reads failed %d of 20 in %d ms\n", kept,
                 (unsigned long long)piece, num("g_found"), got, num("g_read_failed"), num("g_read_ms"));
     std::printf("83 MiB while the space is held: plain %d, through the port %d\n", num("g_large_plain"), num("g_large"));
-    const bool ok = num("g_large_plain") == 0 && num("g_large") == 1 && piece && num("g_found") && got == reinterpret_cast<void*>(piece) && num("g_read_failed") == 20 &&
+    const bool ok = num("g_large_plain") == 0 && num("g_large") == 1 && piece && over && num("g_found") && got == reinterpret_cast<void*>(piece) && num("g_read_failed") == 20 &&
                     num("g_read_ms") < 60 && low && r.State == MEM_RESERVE && !wingvin_near_find(piece, &piece, &n);
     std::puts(ok ? "PASS" : "FAIL");
     return !ok;

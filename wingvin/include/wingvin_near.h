@@ -9,7 +9,7 @@
 size_t wingvin_near_keep(uintptr_t base, size_t size, size_t pieces) noexcept;
 // Gives two pieces back, as many as one hook takes. False when none is left.
 bool wingvin_near_give() noexcept;
-// The kept piece just below the title that holds `at` (`wingvin_near_keep` keeps some there too, for the plugins).
+// The piece kept for the plugins that holds `at` (`wingvin_near_keep` keeps some for them on both sides of the title).
 bool wingvin_near_find(uintptr_t at, uintptr_t* piece, size_t* length) noexcept;
 // Gives that piece back to Windows. False when it is not kept any more.
 bool wingvin_near_release(uintptr_t piece) noexcept;

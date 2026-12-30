@@ -339,6 +339,8 @@ void publish_plugin_counts(vise::offline::PluginManager::Counts counts) noexcept
 // in <mod_dir>/windows have those names and pass every export on to this library.
 void* g_vicehook_companion_bind = nullptr;
 
+int (*g_vicehook_share_tls)(void*) = nullptr; // script thread
+
 void load_companion_modules()
 {
     static bool done = false;
@@ -364,6 +366,8 @@ void load_companion_modules()
                     g_vicehook_companion_bind = bind;
                 else
                     log_unfiltered(VISE_LOG_WARN, "ViceHook.dll refused the ViceHook export table");
+                // It also shows the plugins the title's data of the running thread (wingvin/src/vicehook_tls.cpp).
+                g_vicehook_share_tls = reinterpret_cast<int (*)(void*)>(dlsym(module, "vise_vh_share_tls"));
             }
         } else {
             const char* const why = dlerror();
@@ -528,6 +532,12 @@ bool reload_names_package_plugin(const std::filesystem::path& request)
 // atomic loads unless enable_plugin_watch is on or a reload is queued.
 void serve_native_plugins(std::chrono::steady_clock::time_point now) noexcept
 {
+#ifdef _WIN32
+    if (g_vicehook_share_tls && g_host && g_host->memory.title_tls_block) {
+        if (const uintptr_t block = g_host->memory.title_tls_block())
+            (void)g_vicehook_share_tls(reinterpret_cast<void*>(block));
+    }
+#endif
     const bool queued = g_plugin_reload_queued.load(std::memory_order_acquire);
     const bool poll_due = g_plugin_watch.load(std::memory_order_relaxed) && now >= g_next_plugin_poll;
     if ((!queued && !poll_due) || !g_plugin_manager || !g_core)

@@ -7640,8 +7640,21 @@ static uint32_t script_id(uintptr_t thread) noexcept
     return instance ? *reinterpret_cast<const uint32_t*>(instance + 0x348u) : 0u;
 }
 
+// Whether the loader gave VISE its first turn. It waits for a script that runs steadily, seconds after the first ones
+// ran, and the player's body is made in between. VISE on Windows starts in the first script that will do, and mods
+// count on being there by then.
+static bool g_first_turn_given = false;     // script thread
+static uint32_t g_turns_before = 0u;        // script thread: those taken until then
+static uint32_t g_turn_before_frame = 0u;
+
 void pengvin_vise_tick(uint32_t frame, double, bool) noexcept
 {
+    if (!g_first_turn_given) {
+        g_first_turn_given = true;
+        log_msg(VISE_LOG_INFO, "scripts: " + std::to_string(g_turns_before) + " ticks before the loader's first");
+        if (g_turns_before != 0u && g_turn_before_frame == frame)
+            return;
+    }
     using Turn = vise::port::ScriptStandIn::Turn;
     static uint32_t waited = 0u;
     // (Test) VISE_TEST_STAND_IN=1: the elected script counts as one that the title does not find.
@@ -7664,6 +7677,15 @@ void pengvin_vise_tick(uint32_t frame, double, bool) noexcept
 // Called for each script of the title, before the elected one's tick.
 static bool stand_in_tick(uintptr_t, uintptr_t thread, uint32_t frame) noexcept
 {
+    if (!g_first_turn_given) {
+        if ((g_turns_before == 0u || g_turn_before_frame != frame) && script_id(thread) != 0u &&
+            title_finds_script()) {
+            g_turn_before_frame = frame;
+            ++g_turns_before;
+            run_tick(frame, true);
+        }
+        return true;
+    }
     if (g_stand_in.active()) {
         const uintptr_t script = script_id(thread);
         if (script != g_test_not_found && g_stand_in.any(frame, script, &title_finds_script))
