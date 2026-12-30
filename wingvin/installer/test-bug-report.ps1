@@ -45,6 +45,29 @@ try {
         Check 'Windows user name scrubbed from all entries' ($allText -notmatch [regex]::Escape($u) -and $allText -notmatch 'OtherPerson' -and $allText -match '<user>')
         Check 'PC name scrubbed from all entries' ($allText -notmatch [regex]::Escape($pc))
     } finally { $zip.Dispose() }
+
+    # Names with spaces, dots, accents, and JSON \\ paths.
+    $accent = "Jos$([char]0x00E9) Garc$([char]0x00ED)a"
+    $outZip2 = "$base\report-special.zip"
+    Put "$mods\.pengvin\logs\vise.log" (
+        "[INFO] VISE 0.2.6 starting`n" +
+        "space: C:\Users\Anna Example\Downloads\WingVIn`n" +
+        "json: {`"path`":`"C:\\Users\\Anna Example\\Downloads\\WingVIn`"}`n" +
+        "dot: C:/Users/j.doe/Desktop/mod.zip`n" +
+        "accent: C:\Users\$accent\Downloads\file.asi and /c/Users/$accent/test`n" +
+        "bare: user Anna Example on host MY-PC-99`n"
+    )
+    $null = & (Join-Path $PSScriptRoot 'bug-report.ps1') -Folder $root -Out $outZip2 -Quiet -UserName 'Anna Example' -ProfileDir 'C:\Users\Anna Example' -PcName 'MY-PC-99' 6>&1
+    $zip2 = [IO.Compression.ZipFile]::OpenRead($outZip2)
+    try {
+        $sr = New-Object IO.StreamReader($zip2.GetEntry('vise-last.log.txt').Open())
+        $vl2 = $sr.ReadToEnd(); $sr.Dispose()
+        Check 'scrubs names with spaces in paths and text' ($vl2 -notmatch 'Anna' -and $vl2 -notmatch 'Example' -and $vl2 -match 'C:\\Users\\<user>\\Downloads\\WingVIn')
+        Check 'scrubs JSON paths with double backslashes' ($vl2 -match 'C:\\\\Users\\\\<user>\\\\Downloads\\\\WingVIn')
+        Check 'scrubs names with dots' ($vl2 -notmatch 'j\.doe' -and $vl2 -match 'C:/Users/<user>/Desktop/mod\.zip')
+        Check 'scrubs names with accents' ($vl2 -notmatch 'Garc' -and $vl2 -notmatch "Jos$([char]0x00E9)" -and $vl2 -match '/c/Users/<user>/test')
+        Check 'scrubs custom PC name' ($vl2 -notmatch 'MY-PC-99' -and $vl2 -match '<pc>')
+    } finally { $zip2.Dispose() }
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

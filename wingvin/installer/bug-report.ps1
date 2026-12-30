@@ -1,24 +1,49 @@
 # Packs ReVISE and WingVIn logs into one ZIP for a GitHub bug report, with the Windows user name and PC name taken out.
 # Started by "Make bug report.bat". Needs no administrator, downloads nothing and changes nothing in WingVIn.
 #   -Folder <WingVIn folder> -Out <zip path> -Quiet   build the ZIP without questions
-param([string]$Folder, [string]$Out, [switch]$Quiet)
+param([string]$Folder, [string]$Out, [switch]$Quiet, [string]$UserName = $env:USERNAME, [string]$ProfileDir = $env:USERPROFILE, [string]$PcName = $env:COMPUTERNAME)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression, System.IO.Compression.FileSystem
 $source = $PSScriptRoot
 $title = 'Make bug report'
 . (Join-Path $PSScriptRoot 'wingvin.ps1')
 
-function Scrub-Text([string]$text, [string]$userName, [string]$pcName) {
+function Scrub-Text([string]$text, [string]$userName, [string]$pcName, [string]$profileDir) {
     if (-not $text) { return '' }
-    # Scrub any Windows user folder path first (even if from another account or escaped in JSON).
-    $text = [regex]::Replace($text, '(?i)([A-Za-z]:\\+Users\\+)[^\\/\r\n"''\s]+', '${1}<user>')
-    $text = [regex]::Replace($text, '(?i)([A-Za-z]:/+Users/+)[^\\/\r\n"''\s]+', '${1}<user>')
-    $text = [regex]::Replace($text, '(?i)(/[A-Za-z]/Users/)[^\\/\r\n"''\s]+', '${1}<user>')
-    if ($userName -and $userName.Length -ge 2) {
-        $text = [regex]::Replace($text, '(?i)(?<![A-Za-z0-9])' + [regex]::Escape($userName) + '(?![A-Za-z0-9])', '<user>')
+    # 1. Replace the real profile folder path and full user / profile names first (handles spaces, dots, accents, JSON \\).
+    $names = New-Object System.Collections.Generic.List[string]
+    if ($profileDir) {
+        $pBack = $profileDir.TrimEnd('\', '/')
+        $pJson = $pBack -replace '\\', '\\'
+        $pFwd = $pBack -replace '\\', '/'
+        $leaf = Split-Path $pBack -Leaf
+        $parentBack = Split-Path $pBack -Parent
+        if ($parentBack) {
+            $parentJson = $parentBack -replace '\\', '\\'
+            $parentFwd = $parentBack -replace '\\', '/'
+            $text = [regex]::Replace($text, '(?i)' + [regex]::Escape($pJson), ($parentJson + '\\<user>').Replace('$', '$$'))
+            $text = [regex]::Replace($text, '(?i)' + [regex]::Escape($pBack), ($parentBack + '\<user>').Replace('$', '$$'))
+            $text = [regex]::Replace($text, '(?i)' + [regex]::Escape($pFwd), ($parentFwd + '/<user>').Replace('$', '$$'))
+            if ($pFwd -match '^([A-Za-z]):/(.*)$') {
+                $pMsys = '/' + $Matches[1].ToLower() + '/' + $Matches[2]
+                $parentMsys = '/' + $Matches[1].ToLower() + '/' + ($parentFwd.Substring(3))
+                $text = [regex]::Replace($text, '(?i)' + [regex]::Escape($pMsys), ($parentMsys + '/<user>').Replace('$', '$$'))
+            }
+        }
+        if ($leaf -and $leaf.Length -ge 2) { $names.Add($leaf) }
     }
+    if ($userName -and $userName.Length -ge 2 -and $names -notcontains $userName) { $names.Add($userName) }
+    foreach ($n in ($names | Sort-Object Length -Descending)) {
+        $text = [regex]::Replace($text, '(?i)(?<![\p{L}\p{N}_])' + [regex]::Escape($n) + '(?![\p{L}\p{N}_])', '<user>')
+    }
+    # 2. General path rules for any other Windows user folder (including spaces, dots, accents, and JSON \\).
+    $text = [regex]::Replace($text, '(?i)([A-Za-z]:\\+Users\\+)[^\\/\r\n"<>|]+?(?=\\+)', '${1}<user>')
+    $text = [regex]::Replace($text, '(?i)([A-Za-z]:/+Users/+)[^\\/\r\n"<>|]+?(?=/+)', '${1}<user>')
+    $text = [regex]::Replace($text, '(?i)(/[A-Za-z]/Users/)[^\\/\r\n"<>|]+?(?=/+)', '${1}<user>')
+    $text = [regex]::Replace($text, '(?i)([A-Za-z]:\\+Users\\+)[^\\/\r\n"<>|\s]+(?=\r|\n|"|$)', '${1}<user>')
+    $text = [regex]::Replace($text, '(?i)([A-Za-z]:/+Users/+)[^\\/\r\n"<>|\s]+(?=\r|\n|"|$)', '${1}<user>')
     if ($pcName -and $pcName.Length -ge 2) {
-        $text = [regex]::Replace($text, '(?i)(?<![A-Za-z0-9])' + [regex]::Escape($pcName) + '(?![A-Za-z0-9])', '<pc>')
+        $text = [regex]::Replace($text, '(?i)(?<![\p{L}\p{N}_])' + [regex]::Escape($pcName) + '(?![\p{L}\p{N}_])', '<pc>')
     }
     return $text
 }
@@ -76,8 +101,9 @@ try {
     $Folder = (Get-Item -LiteralPath $Folder).FullName
     $mods = Join-Path $Folder 'mods'
     $data = Join-Path $mods '.pengvin\data\vise'
-    $userName = $env:USERNAME
-    $pcName = $env:COMPUTERNAME
+    $userName = $UserName
+    $pcName = $PcName
+    $profileDir = $ProfileDir
 
     $reviseVer = '(not installed)'
     $modToml = Join-Path $mods 'vise\mod.toml'
@@ -135,21 +161,21 @@ try {
 
     $zip = [IO.Compression.ZipFile]::Open($Out, 'Create')
     try {
-        Add-ZipText $zip 'summary.txt' (Scrub-Text ($summary -join "`r`n") $userName $pcName)
+        Add-ZipText $zip 'summary.txt' (Scrub-Text ($summary -join "`r`n") $userName $pcName $profileDir)
         $viseLog = Join-Path $mods '.pengvin\logs\vise.log'
         if (Test-Path -LiteralPath $viseLog -PathType Leaf) {
-            Add-ZipText $zip 'vise-last.log.txt' (Scrub-Text (Get-LastViseRun $viseLog) $userName $pcName)
+            Add-ZipText $zip 'vise-last.log.txt' (Scrub-Text (Get-LastViseRun $viseLog) $userName $pcName $profileDir)
         }
         if ($wingvinText) {
-            Add-ZipText $zip 'wingvin-last.log.txt' (Scrub-Text $wingvinText $userName $pcName)
+            Add-ZipText $zip 'wingvin-last.log.txt' (Scrub-Text $wingvinText $userName $pcName $profileDir)
         }
         if ($newestCrash) {
-            Add-ZipText $zip 'crash-last.txt' (Scrub-Text (Read-SafeTail $newestCrash.FullName (512 * 1024)) $userName $pcName)
+            Add-ZipText $zip 'crash-last.txt' (Scrub-Text (Read-SafeTail $newestCrash.FullName (512 * 1024)) $userName $pcName $profileDir)
         }
         $viseIni = Join-Path $data 'vise.ini'
         if (Test-Path -LiteralPath $viseIni -PathType Leaf) {
             $ini = [regex]::Replace([IO.File]::ReadAllText($viseIni), '(?m)^(\s*token\s*=\s*).+$', '${1}<removed>')
-            Add-ZipText $zip 'vise.ini.txt' (Scrub-Text $ini $userName $pcName)
+            Add-ZipText $zip 'vise.ini.txt' (Scrub-Text $ini $userName $pcName $profileDir)
         }
         # Small mod logs beside plugins/early (e.g. DriveHUD.log, WardrobeStudioArchives.log).
         $modLogs = @(foreach ($d in "$data\early", "$data\user-plugins", "$mods\vise\windows") {
@@ -161,7 +187,7 @@ try {
             $entry = "mod-logs/$base.txt"
             $n = 1
             while (-not $seenNames.Add($entry)) { $entry = "mod-logs/$($ml.BaseName)-$($n++).log.txt" }
-            Add-ZipText $zip $entry (Scrub-Text (Read-SafeTail $ml.FullName (256 * 1024)) $userName $pcName)
+            Add-ZipText $zip $entry (Scrub-Text (Read-SafeTail $ml.FullName (256 * 1024)) $userName $pcName $profileDir)
         }
     } finally { $zip.Dispose() }
 
