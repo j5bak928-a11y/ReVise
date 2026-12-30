@@ -144,8 +144,10 @@ fn main() {
     let shim_objs = if windows() {
         println!("cargo::rerun-if-changed=../wingvin");
         base_cpp("c++20")
+            .include(&pengvin_mod_inc)
             .file(root.join("../wingvin/src/posix.cpp"))
             .file(root.join("../wingvin/src/plugins.cpp"))
+            .file(root.join("../wingvin/src/d3d12_bridge.cpp"))
             .compile_intermediates()
     } else {
         Vec::new()
@@ -649,6 +651,7 @@ fn main() {
     if windows() {
         println!("cargo::rerun-if-changed=tests/windows_guards_host.cpp");
         base_cpp("c++20")
+            .include(&pengvin_mod_inc)
             .include(&core_inc)
             .include(&luau_plugin_src)
             .include(&vise_sdk_090_inc)

@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 #include <sys/mman.h>
+#include <wingvin_d3d12.h>
 #include <wingvin_near.h>
 
 #include <cstring>
@@ -105,6 +106,11 @@ const char* near_memory_falls_back_across_pools()
     CHECK(!wingvin_near_give());
     return nullptr;
 }
+const char* d3d12_offscreen_bridge_reads_back_drawn_frame()
+{
+    CHECK(wingvin_d3d12_self_test() == 0);
+    return nullptr;
+}
 } // namespace
 
 extern "C" const char* vise_windows_guards_test(int which)
@@ -112,5 +118,6 @@ extern "C" const char* vise_windows_guards_test(int which)
     if (which == 0) return faults_are_caught();
     if (which == 1) return fibers_wait_and_keep_their_guards();
     if (which == 2) return the_posix_layer();
-    return near_memory_falls_back_across_pools();
+    if (which == 3) return near_memory_falls_back_across_pools();
+    return d3d12_offscreen_bridge_reads_back_drawn_frame();
 }

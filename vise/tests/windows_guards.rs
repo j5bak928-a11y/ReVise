@@ -34,3 +34,8 @@ fn the_posix_layer() {
 fn near_memory_falls_back_across_pools() {
     run(3);
 }
+
+#[test]
+fn d3d12_offscreen_bridge_reads_back_drawn_frame() {
+    run(4);
+}

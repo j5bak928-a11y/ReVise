@@ -75,6 +75,7 @@
 #include "input_pad.hpp"
 #include "native_items_platform.hpp"
 #ifdef _WIN32
+#include <wingvin_d3d12.h>
 #include <wingvin_near.h>
 #include <wingvin_plugins.h>
 #endif
@@ -6891,6 +6892,14 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
         wingvin_plugins_watch(
             std::filesystem::path(std::u8string(g_mod_dir.begin(), g_mod_dir.end())).parent_path().c_str(),
             [](const char* text) { vise_log_sink(nullptr, VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)}); });
+    wingvin_d3d12_init([](int warn, const char* text) {
+        if (text)
+            vise_log_sink(nullptr, warn ? VISE_LOG_WARN : VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)});
+    });
+    if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
+        gext && gext->gpu_ext.set_external_overlay) {
+        gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, &wingvin_d3d12_provide_frame, 0u);
+    }
 #endif
     g_core->set_log_history(g_log_history.get());
     g_core->set_native_registry(g_native_registry.get());
@@ -7798,6 +7807,11 @@ void pengvin_vise_overlay(const pengvin_overlay_t* surface) noexcept
     vise::port::dev_bridge_note_overlay_frame();
     // Uploads first, while nothing has been drawn: a newly stored game atlas, a rebuilt script font atlas.
     upload_game_atlas(*surface);
+#ifdef _WIN32
+    if (surface->width > 0.0f && surface->height > 0.0f) {
+        wingvin_d3d12_notify_viewport(static_cast<uint32_t>(surface->width), static_cast<uint32_t>(surface->height));
+    }
+#endif
     g_overlay_ctx.fonts.begin_frame(surface);
     HudDrawState hud_state{surface, 0u};
     vise_draw_api_v1 draw{};
@@ -8221,6 +8235,13 @@ void pengvin_vise_shutdown() noexcept
         g_phone_folder_plugin.reset();
     }
     // After the plugins, which take their own pause rows out, and before what both sides point at.
+#ifdef _WIN32
+    if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
+        gext && gext->gpu_ext.set_external_overlay) {
+        gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, nullptr, 0u);
+    }
+    wingvin_d3d12_shutdown();
+#endif
     if (g_game_ui)
         vise::core::game_ui_set_pause_callbacks(*g_game_ui, nullptr, nullptr, nullptr, nullptr);
     if (g_game_ui && g_vise_settings_state.native_page_id) {
