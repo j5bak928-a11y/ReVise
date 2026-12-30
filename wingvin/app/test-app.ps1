@@ -1,4 +1,4 @@
-# Unit tests for wingvin/app/AppCore.cs (compiles a tiny console test runner with csc.exe).
+﻿# Unit tests for wingvin/app/AppCore.cs (compiles a tiny console test runner with csc.exe).
 #   powershell -NoProfile -ExecutionPolicy Bypass -File wingvin/app/test-app.ps1
 $ErrorActionPreference = 'Stop'
 $appDir = $PSScriptRoot
@@ -200,6 +200,26 @@ public static class Tests
             ScriptRunResult psExit2 = AppCore.RunPowerShellScript(probeScript, "-Folder " + AppCore.PsQuote(spacedFolder) + " -Code 2", false);
             Check("RunPowerShellScript propagates non-zero exit code",
                 psExit2.ExitCode == 2);
+
+            // 9. ParseGitHubReleaseJson & FormatChangelogText for changelog confirmation modal
+            string sampleJson =
+                "{\"tag_name\":\"v0.2.7\",\"name\":\"ReVISE 0.2.7 beta\"," +
+                "\"html_url\":\"https://github.com/j5bak928-a11y/ReVise/releases/tag/v0.2.7\"," +
+                "\"body\":\"## What's new\\r\\n- **ReVISE app** with `ReVISE.exe`\\r\\n- Fixed \\\"quoted\\\" paths\\u2026\"," +
+                "\"assets\":[{\"name\":\"ReVISE-0.2.7.zip\",\"size\":13212057}]}";
+            ReleaseInfo rel = AppCore.ParseGitHubReleaseJson(sampleJson);
+            Check("ParseGitHubReleaseJson extracts version, title, changelog, URL and ZIP size",
+                rel != null &&
+                rel.Version == "0.2.7" &&
+                rel.Title == "ReVISE 0.2.7 beta" &&
+                rel.Body.Contains("Fixed \"quoted\" paths\u2026") &&
+                rel.AssetSizeBytes == 13212057 &&
+                rel.HtmlUrl.EndsWith("/v0.2.7"));
+            string fmt = AppCore.FormatChangelogText(rel.Body);
+            Check("FormatChangelogText formats markdown cleanly for modal display",
+                fmt.Contains("What's new") &&
+                fmt.Contains("•  ReVISE app with ReVISE.exe") &&
+                !fmt.Contains("##") && !fmt.Contains("**") && !fmt.Contains("`"));
         }
         finally
         {

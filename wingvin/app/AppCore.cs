@@ -109,6 +109,15 @@ namespace ReVISEApp
         public string Output;
     }
 
+    public sealed class ReleaseInfo
+    {
+        public string Version = "";
+        public string Title = "";
+        public string Body = "";
+        public string HtmlUrl = "";
+        public long AssetSizeBytes = 0;
+    }
+
     public static class AppCore
     {
         public const string GitHubReleasesApi = "https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest";
@@ -116,7 +125,7 @@ namespace ReVISEApp
 
         private static readonly HashSet<string> BuiltInLibs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "vise-luau", "vise-menu", "vise-vfs", "vise-textures", "vise-console", "vise-mnk", "vise_core", "ViceHook"
+            "vise-luau", "vise-menu", "vise-vfs", "vise-textures", "vise-console", "vise-mnk", "vise_core", "ViceHook", "ScriptHookVI"
         };
 
         private static readonly HashSet<string> RuntimeHelperDlls = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -1204,7 +1213,105 @@ namespace ReVISEApp
             return ca;
         }
 
-        public static string FetchLatestGitHubVersion(string currentVersion)
+        private static string ExtractJsonString(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return null;
+            Match m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"");
+            if (!m.Success) return null;
+            int i = m.Index + m.Length;
+            StringBuilder sb = new StringBuilder();
+            while (i < json.Length)
+            {
+                char c = json[i++];
+                if (c == '"') return sb.ToString();
+                if (c == '\\' && i < json.Length)
+                {
+                    char esc = json[i++];
+                    switch (esc)
+                    {
+                        case '"': sb.Append('"'); break;
+                        case '\\': sb.Append('\\'); break;
+                        case '/': sb.Append('/'); break;
+                        case 'n': sb.Append('\n'); break;
+                        case 'r': sb.Append('\r'); break;
+                        case 't': sb.Append('\t'); break;
+                        case 'b': sb.Append('\b'); break;
+                        case 'f': sb.Append('\f'); break;
+                        case 'u':
+                            if (i + 4 <= json.Length)
+                            {
+                                int code;
+                                if (int.TryParse(json.Substring(i, 4), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out code))
+                                {
+                                    sb.Append((char)code);
+                                    i += 4;
+                                }
+                            }
+                            break;
+                        default: sb.Append(esc); break;
+                    }
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static ReleaseInfo ParseGitHubReleaseJson(string json)
+        {
+            if (string.IsNullOrEmpty(json)) return null;
+            string tag = ExtractJsonString(json, "tag_name");
+            if (string.IsNullOrEmpty(tag)) return null;
+            Match m = Regex.Match(tag, @"^v?(\d+\.\d+\.\d+)$");
+            if (!m.Success) return null;
+
+            ReleaseInfo info = new ReleaseInfo();
+            info.Version = m.Groups[1].Value;
+            info.Title = ExtractJsonString(json, "name") ?? ("ReVISE " + info.Version);
+            info.Body = (ExtractJsonString(json, "body") ?? "").Replace("\r\n", "\n").Trim();
+            info.HtmlUrl = ExtractJsonString(json, "html_url") ?? "https://github.com/j5bak928-a11y/ReVise/releases/latest";
+
+            string assetName = "ReVISE-" + info.Version + ".zip";
+            int nameIdx = json.IndexOf("\"" + assetName + "\"", StringComparison.OrdinalIgnoreCase);
+            if (nameIdx >= 0)
+            {
+                int windowLen = Math.Min(1200, json.Length - nameIdx);
+                Match sm = Regex.Match(json.Substring(nameIdx, windowLen), @"""size""\s*:\s*(\d+)");
+                long sz;
+                if (sm.Success && long.TryParse(sm.Groups[1].Value, out sz)) info.AssetSizeBytes = sz;
+            }
+            return info;
+        }
+
+        public static string FormatChangelogText(string markdown)
+        {
+            if (string.IsNullOrWhiteSpace(markdown))
+                return "No changelog notes were provided for this release.";
+            string[] lines = markdown.Replace("\r\n", "\n").Split('\n');
+            List<string> outLines = new List<string>();
+            bool lastBlank = true;
+            foreach (string raw in lines)
+            {
+                string line = raw.TrimEnd();
+                if (line.Trim().Length == 0)
+                {
+                    if (!lastBlank) { outLines.Add(""); lastBlank = true; }
+                    continue;
+                }
+                lastBlank = false;
+                line = Regex.Replace(line, @"^\s*#{1,6}\s+", "");
+                line = Regex.Replace(line, @"^\s*[-*]\s+", "  •  ");
+                line = line.Replace("**", "").Replace("__", "").Replace("`", "");
+                outLines.Add(line);
+            }
+            while (outLines.Count > 0 && outLines[outLines.Count - 1].Length == 0)
+                outLines.RemoveAt(outLines.Count - 1);
+            return string.Join(Environment.NewLine, outLines);
+        }
+
+        public static ReleaseInfo FetchLatestGitHubRelease(string currentVersion)
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubReleasesApi);
@@ -1213,10 +1320,14 @@ namespace ReVISEApp
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
             {
-                string json = sr.ReadToEnd();
-                Match m = Regex.Match(json, @"""tag_name""\s*:\s*""v?(\d+\.\d+\.\d+)""");
-                return m.Success ? m.Groups[1].Value : null;
+                return ParseGitHubReleaseJson(sr.ReadToEnd());
             }
+        }
+
+        public static string FetchLatestGitHubVersion(string currentVersion)
+        {
+            ReleaseInfo rel = FetchLatestGitHubRelease(currentVersion);
+            return rel != null ? rel.Version : null;
         }
 
         public static bool IsVersionNewer(string candidate, string current)

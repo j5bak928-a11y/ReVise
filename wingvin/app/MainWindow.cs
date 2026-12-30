@@ -174,6 +174,12 @@ namespace ReVISEApp
         private List<ModEntry> _mods = new List<ModEntry>();
         private CrashAnalysis _crash = new CrashAnalysis();
         private string _latestGitHubVersion;
+        private ReleaseInfo _latestRelease;
+        private DateTime _lastUpdateCheckUtc = DateTime.MinValue;
+        private bool _updateCheckInFlight = false;
+        private bool _wasDeactivated = false;
+        private string _dismissedUpdateVersion;
+        private WindowState _lastWindowState = WindowState.Normal;
         private string _activeTab = "mods";
         private string _filterMode = "all"; // all, active, attention
         private string _searchQuery = "";
@@ -184,6 +190,7 @@ namespace ReVISEApp
         private bool _busy = false;
 
         // UI references
+        private Grid _modalHost;
         private TextBlock _versionPillText;
         private TextBlock _navModsCount;
         private Border _navUpdatePill;
@@ -230,8 +237,37 @@ namespace ReVISEApp
 
             SourceInitialized += OnSourceInitialized;
             Loaded += OnLoaded;
+            Deactivated += delegate { _wasDeactivated = true; };
+            Activated += OnWindowActivated;
+            StateChanged += OnWindowStateChanged;
+            PreviewKeyDown += OnWindowKeyDown;
 
             BuildShell();
+        }
+
+        private void OnWindowActivated(object sender, EventArgs e)
+        {
+            if (!_wasDeactivated) return;
+            _wasDeactivated = false;
+            TriggerUpdateCheck(true, false);
+        }
+
+        private void OnWindowStateChanged(object sender, EventArgs e)
+        {
+            if (_lastWindowState == WindowState.Minimized && WindowState != WindowState.Minimized)
+            {
+                TriggerUpdateCheck(true, false);
+            }
+            _lastWindowState = WindowState;
+        }
+
+        private void OnWindowKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Escape && _modalHost != null && _modalHost.Visibility == Visibility.Visible)
+            {
+                HideUpdateModal(true);
+                e.Handled = true;
+            }
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -256,25 +292,8 @@ namespace ReVISEApp
             _wingvinFolder = preferred;
             RefreshAll();
 
-            // Background update check (never blocks UI)
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                try
-                {
-                    string cur = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.6";
-                    string latest = AppCore.FetchLatestGitHubVersion(cur);
-                    if (!string.IsNullOrEmpty(latest))
-                    {
-                        Dispatcher.BeginInvoke((Action)delegate
-                        {
-                            _latestGitHubVersion = latest;
-                            UpdateChromeStatus();
-                            if (_activeTab == "install") RenderActiveTab();
-                        });
-                    }
-                }
-                catch { }
-            });
+            // Background update check on open (never blocks UI; shows changelog modal if newer)
+            TriggerUpdateCheck(true, false);
 
             // Lightweight 3-second poll for WingVIn running state
             _pollTimer = new DispatcherTimer();
@@ -443,7 +462,16 @@ namespace ReVISEApp
             Grid.SetColumn(right, 1);
             root.Children.Add(right);
 
-            rootFrame.Child = root;
+            Grid shellHost = new Grid();
+            shellHost.Children.Add(root);
+
+            _modalHost = new Grid();
+            _modalHost.Background = new SolidColorBrush(Color.FromArgb(184, 9, 10, 14));
+            _modalHost.Visibility = Visibility.Collapsed;
+            Panel.SetZIndex(_modalHost, 100);
+            shellHost.Children.Add(_modalHost);
+
+            rootFrame.Child = shellHost;
             Content = rootFrame;
             SetActiveTab("mods");
         }
@@ -1362,8 +1390,10 @@ namespace ReVISEApp
             installBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_bundledViseDir);
             installBtn.Margin = new Thickness(0, 0, 8, 0);
 
-            Button updateBtn = installIsPrimary ? MakeSecondaryButton("Update from GitHub", OnUpdateReVISE) : MakePrimaryButton("Update from GitHub", OnUpdateReVISE);
-            updateBtn.IsEnabled = _status.Found && !_status.Running && installed;
+            bool githubNewer = installed && AppCore.IsVersionNewer(_latestGitHubVersion, _status.InstalledReVISEVersion);
+            string updateLabel = githubNewer ? ("Update to v" + _latestGitHubVersion) : "Update from GitHub";
+            Button updateBtn = installIsPrimary ? MakeSecondaryButton(updateLabel, OnUpdateReVISE) : MakePrimaryButton(updateLabel, OnUpdateReVISE);
+            updateBtn.IsEnabled = _status.Found && !_status.Running && installed && !_busy;
             updateBtn.Margin = new Thickness(0, 0, 8, 0);
 
             Button backupBtn = MakeSecondaryButton("Backup Saves", OnBackupSaves);
@@ -1830,12 +1860,288 @@ namespace ReVISEApp
             RunInstallAction(script, "-Folder " + AppCore.PsQuote(_status.Folder) + " -Quiet", "Installing ReVISE...");
         }
 
+        private void TriggerUpdateCheck(bool showModalIfNewer, bool userInitiated)
+        {
+            if (_updateCheckInFlight) return;
+            if (!userInitiated && (DateTime.UtcNow - _lastUpdateCheckUtc).TotalSeconds < 20) return;
+
+            _updateCheckInFlight = true;
+            _lastUpdateCheckUtc = DateTime.UtcNow;
+            string cur = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.6";
+
+            if (userInitiated)
+            {
+                _actionLog = "Checking GitHub for the newest ReVISE...";
+                SetBanner("Checking GitHub for updates...", false);
+                if (_activeTab == "install") RenderActiveTab();
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ReleaseInfo rel = null;
+                string err = null;
+                try
+                {
+                    rel = AppCore.FetchLatestGitHubRelease(cur);
+                }
+                catch (Exception ex)
+                {
+                    err = ex.Message;
+                }
+
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    _updateCheckInFlight = false;
+                    if (rel != null && !string.IsNullOrEmpty(rel.Version))
+                    {
+                        _latestRelease = rel;
+                        _latestGitHubVersion = rel.Version;
+                        UpdateChromeStatus();
+                        if (_activeTab == "install") RenderActiveTab();
+
+                        string installedVer = _status.InstalledReVISEVersion;
+                        bool isInstalled = !string.IsNullOrEmpty(installedVer);
+                        bool hasNewer = isInstalled && AppCore.IsVersionNewer(rel.Version, installedVer);
+
+                        if (hasNewer)
+                        {
+                            bool canAutoPopup = showModalIfNewer && !_busy &&
+                                (_modalHost == null || _modalHost.Visibility != Visibility.Visible) &&
+                                !string.Equals(_dismissedUpdateVersion, rel.Version, StringComparison.OrdinalIgnoreCase);
+                            if (userInitiated || canAutoPopup)
+                            {
+                                ShowUpdateModal(rel);
+                            }
+                        }
+                        else if (userInitiated)
+                        {
+                            string msg = isInstalled
+                                ? ("You already have the newest ReVISE: v" + installedVer + ".")
+                                : ("Latest on GitHub is ReVISE v" + rel.Version + ". Install ReVISE first.");
+                            _actionLog = msg;
+                            SetBanner(msg, false);
+                            if (_activeTab == "install") RenderActiveTab();
+                        }
+                    }
+                    else if (userInitiated)
+                    {
+                        string msg = "Could not check GitHub for updates right now." + (string.IsNullOrEmpty(err) ? "" : (" " + err));
+                        _actionLog = msg;
+                        SetBanner(msg, true);
+                        if (_activeTab == "install") RenderActiveTab();
+                    }
+                });
+            });
+        }
+
+        private void ShowUpdateModal(ReleaseInfo rel)
+        {
+            if (_modalHost == null || rel == null) return;
+            _modalHost.Children.Clear();
+
+            Border card = new Border();
+            card.Width = 560;
+            card.MaxHeight = 540;
+            card.Background = BgCard;
+            card.BorderBrush = Brush("#383C4A");
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(12);
+            card.Padding = new Thickness(24, 20, 24, 20);
+            card.HorizontalAlignment = HorizontalAlignment.Center;
+            card.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Changelog
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Note + Buttons
+
+            // Header
+            Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel titleStack = new StackPanel();
+            Border badge = new Border
+            {
+                Background = PillAmberBg,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 2, 8, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = new TextBlock { Text = "UPDATE AVAILABLE", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = PillAmberFg }
+            };
+            titleStack.Children.Add(badge);
+
+            string heading = string.IsNullOrWhiteSpace(rel.Title) ? ("ReVISE " + rel.Version) : rel.Title;
+            titleStack.Children.Add(new TextBlock { Text = heading, FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+
+            string installedVer = _status.InstalledReVISEVersion ?? "unknown";
+            string sub = "Installed: v" + installedVer + "   •   New: v" + rel.Version;
+            if (rel.AssetSizeBytes > 0)
+            {
+                sub += string.Format(System.Globalization.CultureInfo.InvariantCulture, "   •   {0:0.0} MB", rel.AssetSizeBytes / (1024.0 * 1024.0));
+            }
+            titleStack.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetColumn(titleStack, 0);
+            hdr.Children.Add(titleStack);
+
+            Button closeBtn = MakeIconButton("M4,4 L12,12 M12,4 L4,12", "Close", delegate { HideUpdateModal(true); });
+            closeBtn.VerticalAlignment = VerticalAlignment.Top;
+            Grid.SetColumn(closeBtn, 1);
+            hdr.Children.Add(closeBtn);
+
+            Grid.SetRow(hdr, 0);
+            layout.Children.Add(hdr);
+
+            // Changelog box
+            Grid logWrap = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            logWrap.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            logWrap.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            logWrap.Children.Add(new TextBlock { Text = "What's new", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 6) });
+
+            Border logFrame = new Border
+            {
+                Background = BgInput,
+                BorderBrush = BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 12, 10, 12),
+                MinHeight = 140,
+                MaxHeight = 260
+            };
+            ScrollViewer sv = MakeSmoothScrollViewer();
+            TextBlock logText = new TextBlock
+            {
+                Text = AppCore.FormatChangelogText(rel.Body),
+                FontSize = 12.5,
+                Foreground = TextPrimary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 20,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            sv.Content = logText;
+            logFrame.Child = sv;
+            Grid.SetRow(logFrame, 1);
+            logWrap.Children.Add(logFrame);
+
+            Grid.SetRow(logWrap, 1);
+            layout.Children.Add(logWrap);
+
+            // Bottom reassurance + warning + buttons
+            StackPanel bottom = new StackPanel();
+            if (_status.Running)
+            {
+                bottom.Children.Add(new TextBlock
+                {
+                    Text = "WingVIn is open right now. Save your game and close WingVIn before updating.",
+                    FontSize = 12,
+                    Foreground = PillAmberFg,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 8)
+                });
+            }
+            bottom.Children.Add(new TextBlock
+            {
+                Text = "Your mods, scripts, settings and saves stay untouched. ReVISE backs up your old version before installing.",
+                FontSize = 11.5,
+                Foreground = TextMuted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 16)
+            });
+
+            Grid btnBar = new Grid();
+            btnBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            btnBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            if (!string.IsNullOrEmpty(rel.HtmlUrl))
+            {
+                Button ghBtn = MakeSecondaryButton("View on GitHub", delegate { OpenUrl(rel.HtmlUrl); });
+                ghBtn.HorizontalAlignment = HorizontalAlignment.Left;
+                Grid.SetColumn(ghBtn, 0);
+                btnBar.Children.Add(ghBtn);
+            }
+
+            StackPanel rightBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            Button laterBtn = MakeSecondaryButton("Later", delegate { HideUpdateModal(true); });
+            laterBtn.Margin = new Thickness(0, 0, 8, 0);
+            rightBtns.Children.Add(laterBtn);
+
+            Button confirmBtn = MakePrimaryButton("Update Now", delegate
+            {
+                HideUpdateModal(false);
+                StartConfirmedUpdate(rel);
+            });
+            confirmBtn.IsEnabled = _status.Found && !_status.Running && !_busy;
+            rightBtns.Children.Add(confirmBtn);
+
+            Grid.SetColumn(rightBtns, 1);
+            btnBar.Children.Add(rightBtns);
+            bottom.Children.Add(btnBar);
+
+            Grid.SetRow(bottom, 2);
+            layout.Children.Add(bottom);
+
+            card.Child = layout;
+            _modalHost.Children.Add(card);
+
+            // Smooth fade + gentle lift animation
+            TranslateTransform tt = new TranslateTransform(0, 10);
+            card.RenderTransform = tt;
+            _modalHost.Opacity = 0;
+            _modalHost.Visibility = Visibility.Visible;
+
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            _modalHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        }
+
+        private void HideUpdateModal(bool dismissed)
+        {
+            if (dismissed && _latestRelease != null)
+            {
+                _dismissedUpdateVersion = _latestRelease.Version;
+            }
+            if (_modalHost != null)
+            {
+                _modalHost.Visibility = Visibility.Collapsed;
+                _modalHost.Children.Clear();
+            }
+        }
+
+        private void StartConfirmedUpdate(ReleaseInfo rel)
+        {
+            if (_status.Running)
+            {
+                SetBanner("Close WingVIn before updating ReVISE.", true);
+                return;
+            }
+            string script = ResolveHelperScript("update.ps1");
+            if (script == null)
+            {
+                _actionLog = "update.ps1 not found.";
+                SetBanner("update.ps1 was not found.", true);
+                RenderActiveTab();
+                return;
+            }
+            string ver = rel != null ? rel.Version : "newest";
+            SetBanner("Downloading and installing ReVISE v" + ver + "...", false);
+            RunInstallAction(script, "-Folder " + AppCore.PsQuote(_status.Folder) + " -Quiet", "Downloading and installing ReVISE v" + ver + "...", false);
+        }
+
         private void OnUpdateReVISE(object sender, RoutedEventArgs e)
         {
-            string script = ResolveHelperScript("update.ps1");
-            if (script == null) { _actionLog = "update.ps1 not found."; RenderActiveTab(); return; }
-            // Interactive so the updater asks before downloading from GitHub
-            RunInstallAction(script, "-Folder " + AppCore.PsQuote(_status.Folder), "Running ReVISE updater...", true);
+            if (!_status.Found)
+            {
+                SetBanner("Choose your WingVIn folder first.", true);
+                return;
+            }
+            if (string.IsNullOrEmpty(_status.InstalledReVISEVersion))
+            {
+                SetBanner("Install ReVISE first before updating.", true);
+                return;
+            }
+            TriggerUpdateCheck(true, true);
         }
 
         private void RunInstallAction(string script, string args, string msg, bool interactive = false)
@@ -1852,6 +2158,16 @@ namespace ReVISEApp
                 {
                     _busy = false;
                     _actionLog = string.IsNullOrEmpty(res.Output) ? (res.ExitCode == 0 ? "Completed." : "Finished with code " + res.ExitCode) : res.Output;
+                    if (res.ExitCode == 0)
+                    {
+                        string firstLine = _actionLog.Split('\n')[0].Trim();
+                        SetBanner(string.IsNullOrEmpty(firstLine) ? "Done." : firstLine, false);
+                    }
+                    else
+                    {
+                        string firstLine = _actionLog.Split('\n')[0].Trim();
+                        SetBanner(string.IsNullOrEmpty(firstLine) ? ("Failed (code " + res.ExitCode + ").") : firstLine, true);
+                    }
                     RefreshAll();
                 });
             });
