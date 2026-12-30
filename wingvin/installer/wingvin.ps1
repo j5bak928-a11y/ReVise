@@ -80,3 +80,12 @@ function Enable-Mod([string]$mods, [string]$id) {
     }
     if ($new -cne $text) { [IO.File]::WriteAllText($file, $new, $utf8) }
 }
+
+# Creates vise.ini with only a comment line if it does not exist; never changes an existing one.
+function Ensure-ViseIni([string]$mods) {
+    $ini = Join-Path $mods '.pengvin\data\vise\vise.ini'
+    if (Test-Path -LiteralPath $ini) { return }
+    New-Item -ItemType Directory -Force -Path (Split-Path $ini) | Out-Null
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [IO.File]::WriteAllText($ini, "# ReVISE settings`n", $utf8)
+}

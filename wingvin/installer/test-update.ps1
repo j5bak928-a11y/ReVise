@@ -29,10 +29,21 @@ try {
     Put "$root\WingVIn.exe" ''; Put "$vise\vise.dll" 'old'; Put "$vise\mod.toml" "version = `"0.2.5`"`n"; Put "$vise\scripts\mine.luau" 'mine'; Put "$root\saves\s" 'save'
     Put "$new\vise.dll" 'new'; Put "$new\mod.toml" "version = `"0.2.10`"`n"; Put "$new\sub\more.txt" 'more'
     foreach ($f in 'install.ps1', 'update.ps1', 'wingvin.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) $new }
+    $ini = "$root\mods\.pengvin\data\vise\vise.ini"
+    $null = powershell -NoProfile -ExecutionPolicy Bypass -STA -File "$new\install.ps1" -Folder $root -Quiet
+    Check 'install creates vise.ini with only a comment line' ((Text $ini) -match '^#[^\r\n]*\r?\n?$')
+    Put $ini "[vise]`nupdate_reminder = false`n"
+    $null = powershell -NoProfile -ExecutionPolicy Bypass -STA -File "$new\install.ps1" -Folder $root -Quiet
+    Check 'install keeps existing vise.ini unchanged' ((Text $ini) -eq "[vise]`nupdate_reminder = false`n")
+    # Reset back to 0.2.5 and remove vise.ini so update tests creating it too.
+    Put "$vise\vise.dll" 'old'; Put "$vise\mod.toml" "version = `"0.2.5`"`n"
+    Remove-Item -LiteralPath $ini -Force
     Release '0.2.10' ('0' * 64)
     Check 'a wrong checksum changes nothing' ((Update) -match 'damaged' -and (Text "$vise\vise.dll") -eq 'old')
     Release '0.2.10'
     Check 'the update says so' ((Update) -match '0\.2\.10 is installed')
+    Check 'update creates vise.ini with only a comment line when missing' ((Text $ini) -match '^#[^\r\n]*\r?\n?$')
+    Put $ini "[vise]`ncustom = 1`n"
     Check 'the new files are there' ((Text "$vise\vise.dll") -eq 'new' -and (Text "$vise\sub\more.txt") -eq 'more')
     Check 'the installer stays out' (-not (Test-Path -LiteralPath "$vise\update.ps1"))
     Check 'own files and saves stay' ((Text "$vise\scripts\mine.luau") -eq 'mine' -and (Text "$root\saves\s") -eq 'save')
@@ -40,8 +51,12 @@ try {
     Check 'the newest version is left alone' ((Update) -match 'You have the newest')
     Release '0.2.9'
     Check 'an older release is not installed' ((Update) -match 'You have the newest' -and (Text "$vise\vise.dll") -eq 'new')
-    Put "$new\mod.toml" "version = `"0.2.11`"`n"; Put "$new\vise.dll" 'newer'; Put "$new\install.ps1" "Set-Content -LiteralPath '$vise\vise.dll' 'half'; exit 1"
+    Put "$new\mod.toml" "version = `"0.2.11`"`n"; Put "$new\vise.dll" 'newer'
     Release '0.2.11'
-    Check 'a failed install is put back' ((Update) -match 'put back' -and (Text "$vise\vise.dll") -eq 'new' -and (Text "$vise\mod.toml") -match '0\.2\.10')
+    $null = Update
+    Check 'update keeps existing vise.ini unchanged' ((Text $ini) -eq "[vise]`ncustom = 1`n")
+    Put "$new\mod.toml" "version = `"0.2.12`"`n"; Put "$new\vise.dll" 'newest'; Put "$new\install.ps1" "Set-Content -LiteralPath '$vise\vise.dll' 'half'; exit 1"
+    Release '0.2.12'
+    Check 'a failed install is put back' ((Update) -match 'put back' -and (Text "$vise\vise.dll") -eq 'newer' -and (Text "$vise\mod.toml") -match '0\.2\.11')
 } finally { Stop-Job $server; Remove-Job $server -Force; Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }

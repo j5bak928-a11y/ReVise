@@ -78,6 +78,7 @@ try {
         Copy-Tree $kept $vise $names
         throw "ReVISE $old was put back. $said"
     }
+    Ensure-ViseIni (Join-Path $Folder 'mods')
     [void](Show-Text "ReVISE $new is installed.`n`nYour old version $old is kept here:`n$kept")
     exit 0
 } catch {

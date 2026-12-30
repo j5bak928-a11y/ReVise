@@ -1,5 +1,5 @@
 # Puts ReVISE in WingVIn's mods folder and turns it on. Started by "Install ReVISE.bat". It needs no administrator, downloads
-# nothing, and changes only mods\vise and the line "vise" in WingVIn's list of mods that are on.
+# nothing, and changes only mods\vise, the line "vise" in WingVIn's list of mods that are on, and creates vise.ini if missing.
 #   -Folder <WingVIn folder> -Quiet   install there without questions
 #   -Find                             only print the WingVIn folders it finds
 param([string]$Folder, [switch]$Quiet, [switch]$Find)
@@ -21,7 +21,9 @@ function Install-ReVISE([string]$root) {
             if ((Get-FileHash -LiteralPath $to).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) { throw "$name was not copied right." }
         }
     }
-    Enable-Mod (Join-Path $root 'mods') 'vise'
+    $mods = Join-Path $root 'mods'
+    Enable-Mod $mods 'vise'
+    Ensure-ViseIni $mods
 }
 
 try {
