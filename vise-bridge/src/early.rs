@@ -15,12 +15,36 @@ pub fn libraries(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The value of `key` under `[section]` in the text of an ini file, or of a TOML file for a plain value. No section is the
+/// part before the first one.
+pub fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let mut inside = section.is_empty();
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+            inside = name.0.trim().eq_ignore_ascii_case(section);
+        } else if inside
+            && !line.starts_with([';', '#'])
+            && let Some((name, value)) = line.split_once('=')
+            && name.trim().trim_matches('"').eq_ignore_ascii_case(key)
+        {
+            return Some(value.split([';', '#']).next().unwrap_or("").trim());
+        }
+    }
+    None
+}
+
 /// The library in the `early` folder of a mod in `mods_dir` that has the name of `file`, with either ending: the same mod
-/// twice would change the game twice.
+/// twice would change the game twice. A mod that is turned off loads nothing, so it does not count.
 pub fn also_in_mod(file: &Path, mods_dir: &Path) -> Option<PathBuf> {
     let stem = |path: &Path| path.file_stem().map(|s| s.to_string_lossy().to_lowercase());
     let mut mods: Vec<_> = std::fs::read_dir(mods_dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
     mods.sort();
+    let state = std::fs::read_to_string(mods_dir.join(".pengvin/state.toml")).unwrap_or_default();
+    mods.retain(|dir| {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        let own = std::fs::read_to_string(dir.join("mod.toml")).unwrap_or_default();
+        ini_value(&state, "enabled", &name).or_else(|| ini_value(&own, "", "enabled")) != Some("false")
+    });
     mods.iter().flat_map(|dir| libraries(&dir.join("early"))).find(|other| stem(other) == stem(file))
 }
 
@@ -38,6 +62,19 @@ unsafe extern "system" {
     fn GetProcAddress(module: *mut std::ffi::c_void, name: *const std::ffi::c_char) -> *mut std::ffi::c_void;
 }
 
+/// The name the program has for the libraries, unless [`set_program`] says otherwise. Some start only in a program they
+/// know, and this is the one LARP and most of its forks have.
+pub const PROGRAM: &str = "larp.exe";
+
+/// Sets the file name the program has for the libraries [`load`] loads from now on and for those it loaded; `None` is its
+/// own name. Answers whether `name` can be used.
+pub fn set_program(name: Option<&str>) -> bool {
+    #[cfg(windows)]
+    return crate::title_module::set_program(name);
+    #[cfg(not(windows))]
+    return name.is_none();
+}
+
 /// Loads `file`, a full path, for the life of the process.
 #[cfg(windows)]
 pub fn load(file: &Path) -> std::io::Result<Loaded> {
@@ -46,13 +83,13 @@ pub fn load(file: &Path) -> std::io::Result<Loaded> {
     const LIBRARY_FOLDER_AND_DEFAULT: u32 = 0x100 | 0x1000;
     let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: a NUL-terminated path. The library's own start-up code runs, as it would under its own loader.
-    let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LIBRARY_FOLDER_AND_DEFAULT) };
+    let module = crate::title_module::load_with_view(file, || unsafe {
+        LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LIBRARY_FOLDER_AND_DEFAULT)
+    });
     if module.is_null() {
         return Err(std::io::Error::last_os_error());
     }
-    // SAFETY: a loaded module, which nothing unloads. Libraries keep looking for the title, so this is in time.
-    unsafe { crate::title_module::show_title_to(module) };
-    // SAFETY: the same module, and a NUL-terminated name.
+    // SAFETY: a loaded module, which nothing unloads, and a NUL-terminated name.
     Ok(Loaded { vise_plugin: !unsafe { GetProcAddress(module, c"vise_plugin_init".as_ptr()) }.is_null() })
 }
 
@@ -95,6 +132,15 @@ mod tests {
         fs::write(&other, "x").unwrap();
         assert_eq!(also_in_mod(Path::new("homestead.dll"), &mods), Some(other));
         assert_eq!(also_in_mod(Path::new("carswap.dll"), &mods), None);
+        std::fs::create_dir_all(mods.join(".pengvin")).unwrap();
+        for (state, found) in [("[enabled]\nhomestead = true\n", true), ("[enabled]\nhomestead = false\n", false)] {
+            std::fs::write(mods.join(".pengvin/state.toml"), state).unwrap();
+            assert_eq!(also_in_mod(Path::new("homestead.dll"), &mods).is_some(), found, "{state}");
+        }
+        // Never turned on or off: what the mod itself says.
+        std::fs::write(mods.join(".pengvin/state.toml"), "[enabled]\nother = true\n").unwrap();
+        std::fs::write(mods.join("homestead/mod.toml"), "name = \"Homestead\"\nenabled = false\n").unwrap();
+        assert_eq!(also_in_mod(Path::new("homestead.dll"), &mods), None);
         fs::remove_dir_all(mods).unwrap();
     }
 

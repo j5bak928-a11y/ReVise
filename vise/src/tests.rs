@@ -298,3 +298,11 @@ fn rescan_event_requests_vfs_and_texture_rescans_with_any_payload() {
     assert_eq!((STREAM_RESCANS.get(), TEXTURE_RESCANS.get()), (2, 2));
     assert_eq!(f.log_lines_with("VFS rescan requested by a mod"), 2);
 }
+
+#[test]
+fn a_value_comes_from_its_own_section() {
+    let ini = "\u{feff}program = no.exe\n[vise]\nprogram=no.exe\n[ Early ]\n; program = no.exe\r\nProgram = vodka.exe ; why\r\n";
+    assert_eq!(vise_bridge::early::ini_value(ini, "early", "program"), Some("vodka.exe"));
+    assert_eq!(vise_bridge::early::ini_value(ini, "early", "other"), None);
+    assert_eq!(vise_bridge::early::ini_value("", "early", "program"), None);
+}

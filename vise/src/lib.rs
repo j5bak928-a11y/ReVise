@@ -565,6 +565,19 @@ unsafe extern "C" fn on_console_setting(_user: usize, _id: ConfigId, value: bool
     }));
 }
 
+/// The name the program has for the libraries in `early`: `program` under `[early]` in vise.ini, or `off` for its own.
+fn set_early_program(host: Host, ini: &Path) {
+    let text = fs::read(ini).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default();
+    let Some(name) = early::ini_value(&text, "early", "program").filter(|name| !name.is_empty()) else { return };
+    let own = name.eq_ignore_ascii_case("off");
+    if early::set_program((!own).then_some(name)) {
+        let shown = if own { "its own name" } else { name };
+        host.log(LogLevel::Info, &format!("vise: early: mods see the program as {shown} (vise.ini)"));
+    } else {
+        host.log(LogLevel::Warn, &format!("vise: early: \"{name}\" in vise.ini is not a file name and is not used"));
+    }
+}
+
 /// Loads the player's own libraries that have to be there before the game reads its first file, and makes their folder.
 fn load_own_early(host: Host, folder: &Path, mods_dir: &Path) {
     if let Err(err) = fs::create_dir_all(folder) {
@@ -600,6 +613,7 @@ impl NativeMod for ViseMod {
     fn init(host: Host) -> Result<Self, String> {
         let data_dir = Path::new(host.data_dir());
         let mods_dir = Path::new(host.mod_dir()).parent().unwrap_or(Path::new(""));
+        set_early_program(host, &data_dir.join("vise.ini"));
         load_own_early(host, &data_dir.join("early"), mods_dir);
         let scripts_stage = data_dir.join("scripts");
         // The player's own, in the data folder: an update of VISE replaces its mod folder whole.
