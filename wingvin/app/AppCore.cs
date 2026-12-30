@@ -1315,7 +1315,7 @@ namespace ReVISEApp
         {
             ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubReleasesApi);
-            req.UserAgent = "ReVISE/" + (string.IsNullOrEmpty(currentVersion) ? "0.2.6" : currentVersion);
+            req.UserAgent = "ReVISE/" + (string.IsNullOrEmpty(currentVersion) ? "0.2.7" : currentVersion);
             req.Timeout = 10000;
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))

@@ -366,7 +366,7 @@ namespace ReVISEApp
             verPill.Padding = new Thickness(8, 2, 8, 2);
             verPill.VerticalAlignment = VerticalAlignment.Center;
             _versionPillText = new TextBlock();
-            _versionPillText.Text = "v0.2.6";
+            _versionPillText.Text = "v0.2.7";
             _versionPillText.FontSize = 11;
             _versionPillText.Foreground = TextSecondary;
             verPill.Child = _versionPillText;
@@ -800,7 +800,7 @@ namespace ReVISEApp
 
         private void UpdateChromeStatus()
         {
-            string displayVer = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.6";
+            string displayVer = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.7";
             _versionPillText.Text = "v" + displayVer;
             _navModsCount.Text = _mods.Count.ToString();
 
@@ -1867,7 +1867,7 @@ namespace ReVISEApp
 
             _updateCheckInFlight = true;
             _lastUpdateCheckUtc = DateTime.UtcNow;
-            string cur = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.6";
+            string cur = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "0.2.7";
 
             if (userInitiated)
             {

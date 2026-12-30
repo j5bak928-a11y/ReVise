@@ -17,7 +17,7 @@ if (-not (Test-Path -LiteralPath $ico -PathType Leaf)) {
 }
 
 $modToml = Join-Path $repoRoot 'vise\mod.toml'
-$ver = '0.2.6'
+$ver = '0.2.7'
 if (Test-Path -LiteralPath $modToml -PathType Leaf) {
     $m = [regex]::Match([IO.File]::ReadAllText($modToml), '(?m)^\s*version\s*=\s*"(\d+\.\d+\.\d+)')
     if ($m.Success) { $ver = $m.Groups[1].Value }
