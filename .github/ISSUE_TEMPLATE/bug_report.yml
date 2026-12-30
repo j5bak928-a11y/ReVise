@@ -11,7 +11,7 @@ body:
         1. Close the game and WingVIn.
         2. Double-click **`Make bug report.bat`** in the ReVISE ZIP folder.
         3. Drag the **`ReVISE-bug-report-*.zip`** file it creates on your Desktop into the **Bug report ZIP** box below.
-           *(It automatically removes your Windows user name and PC name before zipping, and GitHub accepts `.zip` files.)*
+           *(It automatically removes your Windows user name and PC name before zipping.)*
   - type: dropdown
     id: kind
     attributes:
@@ -96,9 +96,10 @@ body:
       label: Bug report ZIP
       description: |
         Close WingVIn, double-click **`Make bug report.bat`**, and drag the **`ReVISE-bug-report-*.zip`** file from your Desktop into this box.
-        (Do not upload raw `.log` files: GitHub rejects `.log`, and raw logs can contain your Windows user name.)
+        Please use the ZIP: raw logs can contain your Windows user name.
+        Upload doesn't work? Write 'sent on Discord' here.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: extra
     attributes:
