@@ -42,29 +42,43 @@ try {
     $old = Get-Version $vise
     if (-not $old) { throw "ReVISE is not installed in $Folder. Use `"Install ReVISE.bat`" first." }
 
-    Write-Host 'Asking GitHub for the newest ReVISE...'
-    $release = Invoke-RestMethod -Uri $Api -UserAgent "ReVISE/$old" -TimeoutSec 20
-    $new = [regex]::Match([string]$release.tag_name, '^v(\d+\.\d+\.\d+)$').Groups[1].Value
-    if (-not $new) { throw 'GitHub gave no version that this updater knows.' }
-    if ([version]$new -le [version]$old) { [void](Show-Text "You have the newest ReVISE: $old`n`n$Folder"); exit 0 }
-    $asset = @($release.assets | Where-Object { $_.name -eq "ReVISE-$new.zip" })[0]
-    $sum = [regex]::Match([string]$asset.digest, '^sha256:([0-9a-fA-F]{64})$').Groups[1].Value
-    if (-not $asset -or -not $sum) { throw "ReVISE $new has no ZIP with a checksum yet. Try again later." }
-    $size = '{0:0.0} MB' -f ($asset.size / 1MB)
-    if (-not $Quiet -and (Show-Text "ReVISE $new is out. You have $old.`n`n$Folder`n`nDownload it from GitHub ($size) and install it? Your mods, scripts and saves stay." 'YesNo' 'Question') -ne 'Yes') { exit 2 }
-    while (@(Get-RunningFolder) -contains $Folder) {
-        if ($Quiet) { throw 'WingVIn is open. Close it first.' }
-        if ((Show-Text 'WingVIn is open. Save your game, close WingVIn, then press Retry.' 'RetryCancel' 'Warning') -ne 'Retry') { exit 2 }
-    }
+    $from = $null
+    $new = $null
+    $localVer = Get-Version $source
+    $sameDir = $source.TrimEnd('\') -ieq $vise.TrimEnd('\')
+    if (-not $sameDir -and $localVer -and ([version]$localVer -gt [version]$old) -and (Test-Path -LiteralPath "$source\vise.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$source\install.ps1" -PathType Leaf)) {
+        $new = $localVer
+        if (-not $Quiet -and (Show-Text "ReVISE $new is in this folder. You have $old.`n`n$Folder`n`nInstall it now? Your mods, scripts and saves stay." 'YesNo' 'Question') -ne 'Yes') { exit 2 }
+        while (@(Get-RunningFolder) -contains $Folder) {
+            if ($Quiet) { throw 'WingVIn is open. Close it first.' }
+            if ((Show-Text 'WingVIn is open. Save your game, close WingVIn, then press Retry.' 'RetryCancel' 'Warning') -ne 'Retry') { exit 2 }
+        }
+        $from = $source
+    } else {
+        Write-Host 'Asking GitHub for the newest ReVISE...'
+        $release = Invoke-RestMethod -Uri $Api -UserAgent "ReVISE/$old" -TimeoutSec 20
+        $new = [regex]::Match([string]$release.tag_name, '^v(\d+\.\d+\.\d+)$').Groups[1].Value
+        if (-not $new) { throw 'GitHub gave no version that this updater knows.' }
+        if ([version]$new -le [version]$old) { [void](Show-Text "You have the newest ReVISE: $old`n`n$Folder"); exit 0 }
+        $asset = @($release.assets | Where-Object { $_.name -eq "ReVISE-$new.zip" })[0]
+        $sum = [regex]::Match([string]$asset.digest, '^sha256:([0-9a-fA-F]{64})$').Groups[1].Value
+        if (-not $asset -or -not $sum) { throw "ReVISE $new has no ZIP with a checksum yet. Try again later." }
+        $size = '{0:0.0} MB' -f ($asset.size / 1MB)
+        if (-not $Quiet -and (Show-Text "ReVISE $new is out. You have $old.`n`n$Folder`n`nDownload it from GitHub ($size) and install it? Your mods, scripts and saves stay." 'YesNo' 'Question') -ne 'Yes') { exit 2 }
+        while (@(Get-RunningFolder) -contains $Folder) {
+            if ($Quiet) { throw 'WingVIn is open. Close it first.' }
+            if ((Show-Text 'WingVIn is open. Save your game, close WingVIn, then press Retry.' 'RetryCancel' 'Warning') -ne 'Retry') { exit 2 }
+        }
 
-    Write-Host "Downloading ReVISE $new..."
-    New-Item -ItemType Directory -Path $temp | Out-Null
-    $zip = Join-Path $temp 'ReVISE.zip'
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UserAgent "ReVISE/$old" -UseBasicParsing -TimeoutSec 600
-    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sum) { throw 'The download is damaged. Nothing was changed; try again.' }
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$temp\new")
-    $from = "$temp\new\vise"
-    if ((Get-Version $from) -ne $new -or -not (Test-Path -LiteralPath "$from\vise.dll") -or -not (Test-Path -LiteralPath "$from\install.ps1")) { throw 'The ZIP is not a whole ReVISE. Nothing was changed.' }
+        Write-Host "Downloading ReVISE $new..."
+        New-Item -ItemType Directory -Path $temp | Out-Null
+        $zip = Join-Path $temp 'ReVISE.zip'
+        Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UserAgent "ReVISE/$old" -UseBasicParsing -TimeoutSec 600
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sum) { throw 'The download is damaged. Nothing was changed; try again.' }
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$temp\new")
+        $from = "$temp\new\vise"
+        if ((Get-Version $from) -ne $new -or -not (Test-Path -LiteralPath "$from\vise.dll") -or -not (Test-Path -LiteralPath "$from\install.ps1")) { throw 'The ZIP is not a whole ReVISE. Nothing was changed.' }
+    }
 
     # Only ReVISE's own files: what players or mods put in mods\vise is not touched.
     $names = Get-ChildItem -LiteralPath $from -File -Recurse | ForEach-Object { $_.FullName.Substring((Get-Item -LiteralPath $from).FullName.Length + 1) }

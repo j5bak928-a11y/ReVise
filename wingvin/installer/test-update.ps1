@@ -58,5 +58,11 @@ try {
     Put "$new\mod.toml" "version = `"0.2.12`"`n"; Put "$new\vise.dll" 'newest'; Put "$new\install.ps1" "Set-Content -LiteralPath '$vise\vise.dll' 'half'; exit 1"
     Release '0.2.12'
     Check 'a failed install is put back' ((Update) -match 'put back' -and (Text "$vise\vise.dll") -eq 'newer' -and (Text "$vise\mod.toml") -match '0\.2\.11')
+    # A newer local vise folder next to update.ps1 installs locally without calling GitHub.
+    $local = "$base\local\vise"
+    Put "$local\vise.dll" 'from-local'; Put "$local\mod.toml" "version = `"0.2.13`"`n"
+    foreach ($f in 'install.ps1', 'update.ps1', 'wingvin.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) $local }
+    $localOut = (powershell -NoProfile -ExecutionPolicy Bypass -STA -File "$local\update.ps1" -Folder $root -Quiet -Api 'http://127.0.0.1:1/unreachable' | Out-String)
+    Check 'a newer local vise folder installs without GitHub' ($localOut -match '0\.2\.13 is installed' -and (Text "$vise\vise.dll") -eq 'from-local' -and (Text "$root\mods\.pengvin\data\vise\before-update\0.2.11\vise.dll") -eq 'newer')
 } finally { Stop-Job $server; Remove-Job $server -Force; Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
