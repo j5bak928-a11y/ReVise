@@ -139,6 +139,9 @@ try {
     Put "$in\egore\EnhancedGore.ini" 'default-settings'
     $egOut = Add "$in\egore"
     Check 'wrong-folder copy moved out, new plugin installed and settings kept' ($egOut -match 'ADDED EnhancedGore\.asi' -and (Test-Path -LiteralPath "$data\user-plugins\EnhancedGore.asi") -and (Text "$data\user-plugins\EnhancedGore.ini") -eq 'my-settings' -and -not (Test-Path -LiteralPath "$data\early\EnhancedGore.asi") -and -not (Test-Path -LiteralPath "$data\early\EnhancedGore.ini") -and [bool](Get-ChildItem -LiteralPath "$data\replaced" -Recurse -Filter EnhancedGore.asi))
+    # Free space message formats 2.7 GB as "2.7 GB" (not "31 GB").
+    $lowDisk = (& (Join-Path $PSScriptRoot 'add-mod.ps1') -Folder $root -Quiet -Items "$in\ows" -TestFreeBytes ([int64](2.7 * 1GB)) 6>&1 | Out-String)
+    Check 'Outfitters low disk space formats 2.7 GB right' ($lowDisk -match 'only 2\.7 GB free')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

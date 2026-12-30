@@ -3,7 +3,7 @@
 # Leonida Outfitters' own Install.bat after asking the player.
 #   -Folder <WingVIn folder> -Quiet -Items <paths>   add without questions
 #   -Plan                                            only say what it would do
-param([string]$Folder, [string[]]$Items, [switch]$Quiet, [switch]$Plan)
+param([string]$Folder, [string[]]$Items, [switch]$Quiet, [switch]$Plan, [int64]$TestFreeBytes = -1)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression.FileSystem
 $source = $PSScriptRoot
@@ -125,6 +125,7 @@ function Get-ReVISEVersion([string]$mods) {
 }
 
 function Get-FreeBytes([string]$path) {
+    if ($TestFreeBytes -ge 0) { return $TestFreeBytes }
     try {
         $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($path))
         if ($root -match '^[A-Za-z]:\\') { return ([IO.DriveInfo]::new($root)).AvailableFreeSpace }
@@ -254,7 +255,7 @@ function Add-Outfitters($work, [string]$dir, [bool]$fromArchive, [string]$folder
     $need = [int64](3.5 * 1GB)
     $free = Get-FreeBytes $mods
     if ($free -lt $need) {
-        $haveGB = '{0:0.1}' -f ($free / 1GB)
+        $haveGB = [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0:0.0}', ($free / 1GB))
         $work.Notes.Add("Leonida Outfitters: needs at least 3.5 GB free disk space (only $haveGB GB free).")
         return
     }
