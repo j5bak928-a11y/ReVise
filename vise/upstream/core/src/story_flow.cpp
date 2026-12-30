@@ -487,9 +487,9 @@ void StoryFlow::install(uintptr_t image, NativeRegistry& natives, bool script_di
     offer(story::flow_active_node_hash, active_node_native, "VISE::_FLOW_ACTIVE_NODE", jump_reason);
     offer(story::flow_refresh_hash, refresh_native, "VISE::_FLOW_REFRESH", jump_reason);
     offer(story::flow_pass_node_hash, pass_node_native, "VISE::_FLOW_PASS_NODE", jump_reason);
-    (void)natives.register_native(story::flow_controller_info_hash, controller_info_native, this, nullptr);
-    (void)natives.register_native(story::flow_finished_count_hash, finished_count_native, this, nullptr);
-    (void)natives.register_native(story::flow_finished_node_hash, finished_node_native, this, nullptr);
+    (void)natives.register_native(story::flow_controller_info_hash, controller_info_native, this, {});
+    (void)natives.register_native(story::flow_finished_count_hash, finished_count_native, this, {});
+    (void)natives.register_native(story::flow_finished_node_hash, finished_node_native, this, {});
 }
 
 bool StoryFlow::read_mission_flag(bool& active) noexcept
