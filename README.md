@@ -30,7 +30,7 @@ picks the right folder, shows what it will add, and keeps your settings and the 
 | VISE plugin (`.asi`) | No rebuild. Put the original file in `mods/.pengvin/data/vise/user-plugins`, with the files that came with it. |
 | Luau script (`.luau`) | No rebuild. Put it in `mods/.pengvin/data/vise/user-scripts`. |
 | Models, textures and other game files made for VISE | Usually no rebuild, only the right folder: see [vise/README.md](vise/README.md). |
-| Mod with its own `.dll`, made for the `mods` folder of LARP or one of its forks, such as VODKA | Beta: can work without a rebuild (four mods tested so far). Put the original file in `mods/.pengvin/data/vise/early`, with the files that came with it. |
+| Mod with its own `.dll`, made for the `mods` folder of LARP or one of its forks, such as VODKA | Beta: can work without a rebuild (five mods tested so far). Put the original file in `mods/.pengvin/data/vise/early`, with the files that came with it. |
 | Other mods with their own `.dll` | May need a rebuild for WingVIn from their source code. |
 
 A mod can still fail if it needs something ReVISE does not have yet, a newer VISE, or another game version. If a VISE mod
