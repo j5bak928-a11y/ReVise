@@ -27,12 +27,15 @@ Taken from VISE after v1.2.0, each as its own commit:
 | Two plugins can change the same game function | #637: `b63daea3` |
 | The menu remembers the self toggles; paint of emergency vehicles | #648, #664: `52899302` |
 | Empty placeholder textures are not kept loaded | #660: part of `621dcab7` |
+| ViceHook `flowRun` active/finished/ctl/guid parity for Mission Replay | `4e2647b8` |
+| Native settings row visibility rules, choices and dependencies | `ba1bafeb`, `8c7084b0`, `bf43775d`, `15f93ae6` |
+| Win32 `VS_VERSION_INFO` resource embedded in all Windows DLLs/ASIs | #633: `8e2e837e`, `f76ea785` |
 
-Looked at up to 1.2.2. Not taken, because the part it changes is not in ReVISE: Arabic, VISE Studio, the installer, the
+Looked at up to 1.2.2 + `4e2647b8`. Not taken, because the part it changes is not in ReVISE: Arabic, VISE Studio, the installer, the
 manager, `e1b6e036` (stopping threads for a hook: the host does that here), `582cbccb` (the xinput proxy), `63fc79d8`,
-`bf987a1e` and `ddf6e7ce` (`tequila_native.dll`, `clancy_native.dll`). `77b1a6c4` (fewer stutters) is not taken either: ReVISE looks for changed scripts in its own way
+`bf987a1e` and `ddf6e7ce` (`tequila_native.dll`, `clancy_native.dll`), and the native file bridge half of `#644` (ReVISE's `vise-textures` already skips dot directories in `runtime.cpp`). `77b1a6c4` (fewer stutters) is not taken either: ReVISE looks for changed scripts in its own way
 (`vise/port/tree_watch.cpp`), and the rest is about Windows gamepads and VISE's own DirectX menu. Not taken yet: overrides of
-parts of a game file (#607, #649) and rules for native settings rows (`ba1bafeb`, `8c7084b0`, `bf43775d`, `15f93ae6`).
+parts of a game file (#607, #649; needs porting ~2,000 lines of Windows IAT/DirectStorage hooks).
 
 ViceHook is level with 0.38: all functions of its list are there.
 

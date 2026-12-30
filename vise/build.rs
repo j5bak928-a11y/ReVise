@@ -766,14 +766,76 @@ fn main() {
         .compile("vise_native_cpp");
 
     let archive = out.join("libvise_native_cpp.a");
-    for arg in [
+    let mut link_args = vec![
         "-Wl,--whole-archive".to_owned(),
         archive.display().to_string(),
         "-Wl,--no-whole-archive".to_owned(),
-    ]
-    .into_iter()
-    .chain(system_libs())
-    {
+    ];
+    if windows() {
+        let parts: Vec<u16> = release_version
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|s| !s.is_empty())
+            .take(4)
+            .map(|s| s.parse::<u16>().unwrap_or(0))
+            .collect();
+        let v = |i: usize| parts.get(i).copied().unwrap_or(0);
+        let rc_path = out.join("vise_version.rc");
+        let res_obj = out.join("vise_version.res.o");
+        let rc = format!(
+            "1 VERSIONINFO\n\
+FILEVERSION {},{},{},{}\n\
+PRODUCTVERSION {},{},{},{}\n\
+FILEFLAGSMASK 0x3fL\n\
+FILEFLAGS 0x0L\n\
+FILEOS 0x40004L\n\
+FILETYPE 0x2L\n\
+FILESUBTYPE 0x0L\n\
+BEGIN\n\
+    BLOCK \"StringFileInfo\"\n\
+    BEGIN\n\
+        BLOCK \"040904b0\"\n\
+        BEGIN\n\
+            VALUE \"CompanyName\", \"ReVISE\"\n\
+            VALUE \"FileDescription\", \"ReVISE mod loader for WingVIn\"\n\
+            VALUE \"FileVersion\", \"{ver}\"\n\
+            VALUE \"InternalName\", \"vise\"\n\
+            VALUE \"LegalCopyright\", \"GPL-3.0-or-later\"\n\
+            VALUE \"OriginalFilename\", \"vise.dll\"\n\
+            VALUE \"ProductName\", \"ReVISE\"\n\
+            VALUE \"ProductVersion\", \"{ver}\"\n\
+        END\n\
+    END\n\
+    BLOCK \"VarFileInfo\"\n\
+    BEGIN\n\
+        VALUE \"Translation\", 0x409, 1200\n\
+    END\n\
+END\n",
+            v(0),
+            v(1),
+            v(2),
+            v(3),
+            v(0),
+            v(1),
+            v(2),
+            v(3),
+            ver = release_version.replace('"', "")
+        );
+        std::fs::write(&rc_path, rc).unwrap_or_else(|e| panic!("{}: {e}", rc_path.display()));
+        let windres = std::env::var_os("WINDRES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("x86_64-w64-mingw32-windres"));
+        let status = std::process::Command::new(&windres)
+            .arg("-O")
+            .arg("coff")
+            .arg(&rc_path)
+            .arg("-o")
+            .arg(&res_obj)
+            .status()
+            .unwrap_or_else(|e| panic!("failed to run {}: {e}", windres.display()));
+        assert!(status.success(), "{} failed with {status}", windres.display());
+        link_args.push(res_obj.display().to_string());
+    }
+    for arg in link_args.into_iter().chain(system_libs()) {
         println!("cargo::rustc-cdylib-link-arg={arg}");
     }
 }
