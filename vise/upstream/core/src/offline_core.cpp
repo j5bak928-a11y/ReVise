@@ -1038,8 +1038,13 @@ vise_status_t Core::add_hook(Plugin& owner, const vise_hook_desc_v1& desc,
         HookSlot* available = nullptr;
         for (auto& slot : hook_slots_) {
             if (slot.hook.installed() && slot.rva == desc.target_rva) {
+                // The same plugin already owns this RVA. A different plugin may
+                // chain: its trampoline continues at this hook's jump target.
+                if (slot.owner == &owner)
+                    return VISE_ERR_ALREADY_REGISTERED;
                 // A hook left behind by a stopped plugin gets one more try at removal.
-                if (slot.owner || !slot.hook.uninstall())
+                // If it will not come out, the RVA stays taken.
+                if (slot.owner == nullptr && !slot.hook.uninstall())
                     return VISE_ERR_ALREADY_REGISTERED;
             }
             if (!available && !slot.hook.installed() &&

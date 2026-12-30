@@ -4,6 +4,7 @@
 unsafe extern "C" {
     fn vise_menu_dev_action_queue_tests() -> i32;
     fn vise_menu_portable_unit_tests() -> i32;
+    fn vise_menu_settings_and_slots_tests() -> i32;
     fn vise_menu_pad_nav_tests() -> i32;
     fn vise_menu_starter_script_tests() -> i32;
 }
@@ -16,6 +17,11 @@ fn dev_action_queue() {
 #[test]
 fn world_chaos_logic() {
     assert_eq!(unsafe { vise_menu_portable_unit_tests() }, 0);
+}
+
+#[test]
+fn self_toggles_and_wide_paint_slots() {
+    assert_eq!(unsafe { vise_menu_settings_and_slots_tests() }, 0);
 }
 
 #[test]

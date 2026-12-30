@@ -23,10 +23,14 @@ Taken from VISE after v1.2.0, each as its own commit:
 | Game files to patch are read the way the game opens them | #657: `4743694e` |
 | A second pause entry of an older plugin goes in VISE Plugins | #651: `795626dc` |
 | Code sent through the dev bridge stays until a reload | `f264215b` |
+| Scripts in a package find their own modules with a plain `require` | #646: `98632ffb` |
+| Two plugins can change the same game function | #637: `b63daea3` |
+| The menu remembers the self toggles; paint of emergency vehicles | #648, #664: `52899302` |
+| Empty placeholder textures are not kept loaded | #660: part of `621dcab7` |
 
-Looked at up to `8e2e837e`. Not taken, because the part it changes is not in ReVISE: Arabic, VISE Studio, the installer, the
-manager, `e1b6e036` (stopping threads for a hook: the host does that here), `582cbccb` (the xinput proxy), `63fc79d8`
-(`tequila_native.dll`). `77b1a6c4` (fewer stutters) is not taken either: ReVISE looks for changed scripts in its own way
+Looked at up to 1.2.2. Not taken, because the part it changes is not in ReVISE: Arabic, VISE Studio, the installer, the
+manager, `e1b6e036` (stopping threads for a hook: the host does that here), `582cbccb` (the xinput proxy), `63fc79d8`,
+`bf987a1e` and `ddf6e7ce` (`tequila_native.dll`, `clancy_native.dll`). `77b1a6c4` (fewer stutters) is not taken either: ReVISE looks for changed scripts in its own way
 (`vise/port/tree_watch.cpp`), and the rest is about Windows gamepads and VISE's own DirectX menu. Not taken yet: overrides of
 parts of a game file (#607, #649) and rules for native settings rows (`ba1bafeb`, `8c7084b0`, `bf43775d`, `15f93ae6`).
 

@@ -17,6 +17,7 @@ fn textures_that_come_late_are_used_until_the_title_opens_the_pool() {
     let c_folder = CString::new(folder.to_str().unwrap()).unwrap();
     let mut failure = None;
     for step in [
+        "an_empty_placeholder_is_not_kept_loaded",
         "nothing_happens_without_the_plugin",
         "an_empty_folder_is_standby",
         "late_files_are_planned_and_watched",

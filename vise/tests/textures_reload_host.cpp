@@ -1,5 +1,6 @@
 // Steps for tests/textures_reload.rs and tests/textures_swap.rs: built-in vise-textures (its own sources, see
 // build.rs) with a fake PengVIn host, a fake VISE host and a title folder holding tiny texture pools.
+#include <planner.hpp>
 #include <runtime.hpp>
 #include <textures_platform.hpp>
 #include <vise.hpp>
@@ -285,6 +286,25 @@ void set_hosts()
     g_vise.register_tick = &fake_register_tick;
     g_vise.unregister_tick = &fake_unregister_tick;
     g_vise.target_image = &fake_target_image;
+}
+
+// VISE #660: an added texture that is all zeros is a placeholder and must not be kept loaded.
+bool an_empty_placeholder_is_not_kept_loaded()
+{
+    using vise_textures::PoolPlan;
+    PoolPlan plan;
+    plan.keys = {1u, 10u, 11u, 12u};
+    plan.added = 3u;
+    plan.region.assign(24u, 0u);
+    plan.region[3] = 7u;   // key 10
+    plan.region[23] = 1u;  // key 12
+    plan.spans = {{0u, 8u, 10u}, {8u, 8u, 11u}, {16u, 8u, 12u}};
+    CHECK((vise_textures::pinnable_added_keys(plan) == std::vector<std::uint64_t>{10u, 12u}));
+    CHECK(vise_textures::added_key_payload_is_blank(plan, 11u));
+    CHECK(!vise_textures::added_key_payload_is_blank(plan, 1u));
+    plan.spans[1].at = 1000u;  // outside the region: nothing to show
+    CHECK(vise_textures::added_key_payload_is_blank(plan, 11u));
+    return true;
 }
 
 bool nothing_happens_without_the_plugin()
@@ -938,6 +958,7 @@ const char* vise_textures_reload_test(const char* step, const char* folder)
     if (std::strcmp(step, #name) == 0) {                                                         \
         return name() ? nullptr : g_failure.c_str();                                             \
     }
+    STEP(an_empty_placeholder_is_not_kept_loaded)
     STEP(nothing_happens_without_the_plugin)
     STEP(an_empty_folder_is_standby)
     STEP(late_files_are_planned_and_watched)

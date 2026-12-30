@@ -58,6 +58,19 @@ void put_abs_jmp(uint8_t* dst, std::uintptr_t address) noexcept
 
 constexpr std::size_t abs_jmp_len = 14u;
 
+// Bytes a canonical detour already occupies at a target. A caller that still
+// has the unpatched prologue is checked only past this prefix: 5 for E9, 14
+// for FF 25 00 00 00 00. Anything else, including a short jump, is ordinary code.
+std::size_t installed_detour_prefix(std::span<const uint8_t> code) noexcept
+{
+    if (code.size() >= EntryPlan::patch_len && code[0] == 0xE9u)
+        return EntryPlan::patch_len;
+    if (code.size() >= abs_jmp_len && code[0] == 0xFFu && code[1] == 0x25u && code[2] == 0u &&
+        code[3] == 0u && code[4] == 0u && code[5] == 0u)
+        return abs_jmp_len;
+    return 0u;
+}
+
 } // namespace
 
 bool decode_entry_insn(std::span<const uint8_t> code, EntryInsn& out) noexcept
@@ -518,8 +531,11 @@ EntryHookResult EntryHook::install(void* target, void* detour, std::span<const u
         readable >= EntryPlan::patch_len && inspect_native_relay(target, relay, &relay_slot);
     if (chained && relay == reinterpret_cast<std::uintptr_t>(detour))
         return refuse(EntryHookResult::busy, "the hook detour is already the native relay target");
-    const std::size_t skip =
-        (chained && expected.size() > EntryPlan::patch_len) ? EntryPlan::patch_len : 0u;
+    // An E9 or FF 25 already at the site hides the stock prologue. A buffer
+    // longer than that prefix still has to match the untouched tail; a shorter
+    // one is compared in full so it cannot skip the check.
+    const std::size_t prefix = installed_detour_prefix(std::span(snapshot).first(readable));
+    const std::size_t skip = (prefix != 0u && expected.size() > prefix) ? prefix : 0u;
     if (!expected.empty() &&
         (expected.size() > readable ||
          std::memcmp(snapshot.data() + skip, expected.data() + skip, expected.size() - skip) != 0))
@@ -646,6 +662,8 @@ bool EntryHook::uninstall() noexcept
     if (!installed())
         return false;
     // From here new calls, and a thread already at the stub, run the original.
+    // A later hook's jump is not ours to remove. Refusing leaves this stub
+    // armed, so that hook's trampoline still lands on a live target.
     const LONG64 armed = InterlockedExchange64(detour_slot(trampoline_), slot_value(trampoline_));
     if (relay_slot_ != nullptr) {
         if (!hook_memory::remove_native_relay_hook(relay_slot_, trampoline_ - trampoline_offset,

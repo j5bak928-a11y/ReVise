@@ -64,6 +64,24 @@ struct PoolPlan {
     }
 };
 
+// True when every byte of a .dgtex image payload is zero. BC-compressed and
+// uncompressed pixels both live in that payload; a placeholder slot is all zeros.
+[[nodiscard]] bool image_payload_is_blank(std::span<const std::uint8_t> payload) noexcept;
+
+// True when `key` was added and every byte of its served image is zero (or it has none).
+[[nodiscard]] bool added_key_payload_is_blank(const PoolPlan& plan, std::uint64_t key) noexcept;
+
+// Byte count of an added key's image spans. 0 when `key` was not added.
+[[nodiscard]] std::uint64_t added_payload_bytes(const PoolPlan& plan, std::uint64_t key) noexcept;
+
+// Added keys that should be pinned, in pool order. Blank placeholders are omitted
+// until a later plan or payload write carries non-zero image bytes for that key.
+[[nodiscard]] std::vector<std::uint64_t> pinnable_added_keys(const PoolPlan& plan);
+
+// Copies `bytes` over an added key's image spans. The size must match those spans.
+[[nodiscard]] bool write_added_payload(PoolPlan& plan, std::uint64_t key,
+                                      std::span<const std::uint8_t> bytes) noexcept;
+
 // Reads a stock pool's directory from disk. Returns an empty string on success.
 using StockPoolReader = std::function<std::string(const std::string& rel, StockPool& out)>;
 

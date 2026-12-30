@@ -5413,9 +5413,9 @@ bool Trainer::apply_paint_preset(vise::NativeHandle vehicle, const scarlett::Veh
             call.push_bool(false);
             return inv_.call_raw(natives::hash::SET_VEHICLE_MOD_ADD, call);
         };
-        if (install(cached_paint_catalog_)) {
-            return true;
-        }
+        // Prefer the vehicle's own enumerated paint items first (including wide-stride
+        // emergency/service vehicle slots) so service kits don't get passed an ignored
+        // civilian catalog hash; fall back to the global catalog otherwise.
         if (!handles_equal(paint_catalog_vehicle_, vehicle)) {
             paint_catalog_vehicle_ = vehicle;
             vehicle_paint_catalog_.clear();
@@ -5425,7 +5425,10 @@ bool Trainer::apply_paint_preset(vise::NativeHandle vehicle, const scarlett::Veh
             vehicle_paint_catalog_ = scarlett::enumerate_vehicle_paint_items(inv_, vehicle);
             next_vehicle_paint_scan_ = uptime_seconds_ + 2.0;
         }
-        return install(vehicle_paint_catalog_);
+        if (install(vehicle_paint_catalog_)) {
+            return true;
+        }
+        return install(cached_paint_catalog_);
     };
     const bool primary = apply_slot(scarlett::kSlotPaint1, preset.primary_r, preset.primary_g, preset.primary_b);
     const bool secondary = apply_slot(scarlett::kSlotPaint2, preset.secondary_r, preset.secondary_g, preset.secondary_b);
@@ -11345,6 +11348,18 @@ MenuProfileData Trainer::capture_profile_locked() const {
         prof.prefs.infinite_focus = self_.infinite_focus;
         prof.prefs.vehicle_godmode = vehicle_.god_mode;
         prof.prefs.seatbelt = vehicle_.seatbelt;
+        prof.prefs.infinite_stamina = self_.infinite_stamina;
+        prof.prefs.infinite_breath = self_.infinite_breath;
+        prof.prefs.never_drown = self_.never_drown;
+        prof.prefs.infinite_health = self_.infinite_health;
+        prof.prefs.bulletproof = self_.bulletproof;
+        prof.prefs.fireproof = self_.fireproof;
+        prof.prefs.explosionproof = self_.explosionproof;
+        prof.prefs.meleeproof = self_.meleeproof;
+        prof.prefs.no_critical_hits = self_.no_critical_hits;
+        prof.prefs.no_ragdoll = self_.no_ragdoll;
+        prof.prefs.sprint_indoors = self_.sprint_indoors;
+        prof.prefs.no_restricted_areas = self_.no_restricted_areas;
     }
     prof.prefs.noclip_hotkey_vk = quick_hotkeys_.noclip_vk;
     prof.prefs.freecam_hotkey_vk = quick_hotkeys_.freecam_vk;
@@ -11551,6 +11566,18 @@ MenuSettings Trainer::load_settings() {
             weapon_.infinite_ammo = clean_prefs.infinite_ammo;
             vehicle_.god_mode = clean_prefs.vehicle_godmode;
             vehicle_.seatbelt = clean_prefs.seatbelt;
+            self_.infinite_stamina = clean_prefs.infinite_stamina;
+            self_.infinite_breath = clean_prefs.infinite_breath;
+            self_.never_drown = clean_prefs.never_drown;
+            self_.infinite_health = clean_prefs.infinite_health;
+            self_.bulletproof = clean_prefs.bulletproof;
+            self_.fireproof = clean_prefs.fireproof;
+            self_.explosionproof = clean_prefs.explosionproof;
+            self_.meleeproof = clean_prefs.meleeproof;
+            self_.no_critical_hits = clean_prefs.no_critical_hits;
+            self_.no_ragdoll = clean_prefs.no_ragdoll;
+            self_.sprint_indoors = clean_prefs.sprint_indoors;
+            self_.no_restricted_areas = clean_prefs.no_restricted_areas;
         }
         quick_hotkeys_.noclip_vk = clean_prefs.noclip_hotkey_vk;
         quick_hotkeys_.freecam_vk = clean_prefs.freecam_hotkey_vk;
@@ -12548,25 +12575,46 @@ MenuPage Trainer::build_self_page() {
         }));
 
     p.rows.push_back(make_toggle("Infinite Health", "Automatically restores health to maximum every tick.", st.infinite_health,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.infinite_health = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.infinite_health = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Bulletproof", "Immunity to bullet damage via SET_ENTITY_PROOFS.", st.bulletproof,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.bulletproof = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.bulletproof = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Fireproof", "Immunity to fire damage via SET_ENTITY_PROOFS.", st.fireproof,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.fireproof = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.fireproof = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Explosionproof", "Immunity to explosions via SET_ENTITY_PROOFS.", st.explosionproof,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.explosionproof = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.explosionproof = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Meleeproof", "Immunity to melee attacks via SET_ENTITY_PROOFS.", st.meleeproof,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.meleeproof = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.meleeproof = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("No Critical Hits", "Immunity to headshots and critical hits (PCF_NoCriticalHits=209).", st.no_critical_hits,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.no_critical_hits = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.no_critical_hits = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("No Ragdoll", "Prevents ragdoll and player-impact knockdown (SET_PED_CAN_RAGDOLL + SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT).", st.no_ragdoll,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.no_ragdoll = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.no_ragdoll = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Invisible", "Hides ped cleanly via Scarlett's visibility native.", st.invisible,
         [this](bool v) {
@@ -12605,17 +12653,26 @@ MenuPage Trainer::build_self_page() {
         }));
 
     p.rows.push_back(make_toggle("Infinite Stamina", "Keeps sprint and swim stamina permanently full (PCF_InfiniteStamina=540 + stamina multipliers).", st.infinite_stamina,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.infinite_stamina = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.infinite_stamina = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Sprint Indoors",
         "While on foot inside a valid interior, raises the move-blend cap to sprint (SET_PED_MAX_MOVE_BLEND_RATIO 3).",
         st.sprint_indoors,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.sprint_indoors = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.sprint_indoors = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("No Restricted Areas",
         "Clears ambient blocking spheres once a second (PLAYER::_REMOVE_ALL_AMBIENT_BLOCKING_SPHERES).",
         st.no_restricted_areas,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.no_restricted_areas = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.no_restricted_areas = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Infinite Focus", "Refills Focus while the current character's special ability is unlocked.",
         st.infinite_focus, [this](bool v) {
@@ -12624,10 +12681,16 @@ MenuPage Trainer::build_self_page() {
         }));
 
     p.rows.push_back(make_toggle("Never Drown", "Disables underwater drowning via PCF_DrownsInWater=211 (false).", st.never_drown,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.never_drown = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.never_drown = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Infinite Breath", "Resets underwater drowning timer continuously.", st.infinite_breath,
-        [this](bool v) { std::lock_guard<std::mutex> lk(state_mutex_); self_.infinite_breath = v; }));
+        [this](bool v) {
+            { std::lock_guard<std::mutex> lk(state_mutex_); self_.infinite_breath = v; }
+            maybe_auto_save_toggles();
+        }));
 
     p.rows.push_back(make_toggle("Noclip", "Fly freely with WASD, Space/Ctrl, Shift turbo, Alt slow.", st.noclip,
         [this](bool v) { set_noclip_enabled(v); }));

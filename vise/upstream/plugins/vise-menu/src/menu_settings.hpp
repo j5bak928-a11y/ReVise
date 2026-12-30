@@ -246,6 +246,20 @@ struct TrainerPreferences {
     bool infinite_focus = false;
     bool vehicle_godmode = false;
     bool seatbelt = false;
+    // Core self toggles. Absent keys in older settings files stay false.
+    // noclip, freecam, and pause stay out of this set on purpose.
+    bool infinite_stamina = false;
+    bool infinite_breath = false;
+    bool never_drown = false;
+    bool infinite_health = false;
+    bool bulletproof = false;
+    bool fireproof = false;
+    bool explosionproof = false;
+    bool meleeproof = false;
+    bool no_critical_hits = false;
+    bool no_ragdoll = false;
+    bool sprint_indoors = false;
+    bool no_restricted_areas = false;
     int noclip_hotkey_vk = 0;      // 0 = Off (opt-in)
     int freecam_hotkey_vk = 0;     // 0 = Off (opt-in)
     int waypoint_tp_hotkey_vk = 0; // 0 = Off (opt-in)
@@ -1308,7 +1322,7 @@ public:
                       warning_mode,
                       esc_lang.c_str());
 
-        char tuning_buf[1792]{};
+        char tuning_buf[4096]{};
         std::snprintf(tuning_buf, sizeof(tuning_buf),
                       "  \"tuning\": {\n"
                       "    \"speedometer_enabled\": %s,\n"
@@ -1327,6 +1341,18 @@ public:
                       "    \"infinite_focus\": %s,\n"
                       "    \"vehicle_godmode\": %s,\n"
                       "    \"seatbelt\": %s,\n"
+                      "    \"infinite_stamina\": %s,\n"
+                      "    \"infinite_breath\": %s,\n"
+                      "    \"never_drown\": %s,\n"
+                      "    \"infinite_health\": %s,\n"
+                      "    \"bulletproof\": %s,\n"
+                      "    \"fireproof\": %s,\n"
+                      "    \"explosionproof\": %s,\n"
+                      "    \"meleeproof\": %s,\n"
+                      "    \"no_critical_hits\": %s,\n"
+                      "    \"no_ragdoll\": %s,\n"
+                      "    \"sprint_indoors\": %s,\n"
+                      "    \"no_restricted_areas\": %s,\n"
                       "    \"noclip_hotkey_vk\": %d,\n"
                       "    \"freecam_hotkey_vk\": %d,\n"
                       "    \"waypoint_tp_hotkey_vk\": %d,\n"
@@ -1354,6 +1380,18 @@ public:
                       pr.infinite_focus ? "true" : "false",
                       pr.vehicle_godmode ? "true" : "false",
                       pr.seatbelt ? "true" : "false",
+                      pr.infinite_stamina ? "true" : "false",
+                      pr.infinite_breath ? "true" : "false",
+                      pr.never_drown ? "true" : "false",
+                      pr.infinite_health ? "true" : "false",
+                      pr.bulletproof ? "true" : "false",
+                      pr.fireproof ? "true" : "false",
+                      pr.explosionproof ? "true" : "false",
+                      pr.meleeproof ? "true" : "false",
+                      pr.no_critical_hits ? "true" : "false",
+                      pr.no_ragdoll ? "true" : "false",
+                      pr.sprint_indoors ? "true" : "false",
+                      pr.no_restricted_areas ? "true" : "false",
                       pr.noclip_hotkey_vk,
                       pr.freecam_hotkey_vk,
                       pr.waypoint_tp_hotkey_vk,
@@ -1580,6 +1618,42 @@ public:
             }
             if (menu_settings_detail::find_json_bool(tuning_obj, "seatbelt", bval)) {
                 parsed.prefs.seatbelt = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "infinite_stamina", bval)) {
+                parsed.prefs.infinite_stamina = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "infinite_breath", bval)) {
+                parsed.prefs.infinite_breath = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "never_drown", bval)) {
+                parsed.prefs.never_drown = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "infinite_health", bval)) {
+                parsed.prefs.infinite_health = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "bulletproof", bval)) {
+                parsed.prefs.bulletproof = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "fireproof", bval)) {
+                parsed.prefs.fireproof = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "explosionproof", bval)) {
+                parsed.prefs.explosionproof = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "meleeproof", bval)) {
+                parsed.prefs.meleeproof = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "no_critical_hits", bval)) {
+                parsed.prefs.no_critical_hits = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "no_ragdoll", bval)) {
+                parsed.prefs.no_ragdoll = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "sprint_indoors", bval)) {
+                parsed.prefs.sprint_indoors = bval;
+            }
+            if (menu_settings_detail::find_json_bool(tuning_obj, "no_restricted_areas", bval)) {
+                parsed.prefs.no_restricted_areas = bval;
             }
             if (menu_settings_detail::find_json_number(tuning_obj, "noclip_hotkey_vk", num)) {
                 (void)menu_settings_detail::try_double_to_int(num, parsed.prefs.noclip_hotkey_vk);

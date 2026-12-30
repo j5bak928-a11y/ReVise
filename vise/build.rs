@@ -497,11 +497,18 @@ fn main() {
     println!("cargo::rerun-if-changed=tests/table_merge_host.cpp");
     println!("cargo::rerun-if-changed=tests/rpf9_host.cpp");
     println!("cargo::rerun-if-changed=tests/vehicle_parts_tests.cpp");
+    println!("cargo::rerun-if-changed=tests/dev_bridge_host.cpp");
+    println!("cargo::rerun-if-changed=tests/menu_dev_action_queue_host.cpp");
+    println!("cargo::rerun-if-changed=tests/menu_portable_unit_host.cpp");
+    println!("cargo::rerun-if-changed=tests/script_tasks_tests.cpp");
+    println!("cargo::rerun-if-changed=tests/weapon_register_host.cpp");
     println!("cargo::rerun-if-changed=tests/menu_pad_nav_tests.cpp");
     println!("cargo::rerun-if-changed=tests/menu_starter_script_tests.cpp");
     let menu_test_objs = base_cpp("c++20")
         .include(&menu)
         .include(&port)
+        .include(root.join("upstream/sdk/include"))
+        .include(root.join("upstream/core/include"))
         .define("VISE_RELEASE_VERSION", release_version_lit.as_str())
         .files([
             root.join("tests/menu_dev_action_queue_host.cpp"),

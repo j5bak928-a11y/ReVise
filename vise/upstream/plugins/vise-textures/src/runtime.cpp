@@ -2102,11 +2102,19 @@ void stage_dgtex(const std::vector<FoundFile>& paths, StockPoolReader& reader) {
     for (PoolPlan& plan : plans) {
         auto state = std::make_unique<PoolState>();
         state->plan = std::move(plan);
-        auto keys = state->plan.added_keys();
-        while (!keys.empty()) {
-            const auto size = std::min(keys.size(), BaseMipSet::max_keys);
-            state->base_sets.push_back(BaseMipSet{keys.first(size)});
-            keys = keys.subspan(size);
+        // Blank added keys are left out so a placeholder slot is not pinned black (#660). VISE also pins one
+        // that is filled later; here a plan stays as it is once the title opened the pool.
+        const auto keys = state->plan.added_keys();
+        for (std::size_t index = 0; index < keys.size();) {
+            std::size_t end = index;
+            while (end < keys.size() && end - index < BaseMipSet::max_keys &&
+                   !added_key_payload_is_blank(state->plan, keys[end])) {
+                ++end;
+            }
+            if (end > index) {
+                state->base_sets.push_back(BaseMipSet{keys.subspan(index, end - index)});
+            }
+            index = std::max(end, index + 1u);
         }
         g_pools.push_back(std::move(state));
     }

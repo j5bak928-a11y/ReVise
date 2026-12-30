@@ -11507,15 +11507,36 @@ int Script::require_module(lua_State* vm)
             chunk_name = "@" + self.package_->id + "/scripts/lib/" +
                          std::string(local_name) + ".luau";
         } else {
-            error = read_module(self.runtime_->directory->directory(), name_view,
-                                self.runtime_->limits.max_source_bytes, source, &file_key);
-            if (!error) {
-                remember_module_version(self.runtime_->module_fingerprints,
-                                        self.runtime_->directory->directory(), module_key, source);
-            } else {
-                self.runtime_->module_fingerprints.erase(module_key);
+            // Inside a package, check the package's own scripts/lib/ first so mods using
+            // standard require("foo") or require("lib/foo") work identically whether
+            // installed flat in scripts/ or inside packages/<id>/ (#646).
+            std::optional<std::filesystem::path> pkg_fallback_path;
+            if (self.package_) {
+                pkg_fallback_path =
+                    vise::luau::resolve_package_module_path(self.package_->root, name_view);
+                if (!pkg_fallback_path && name_view.starts_with("lib/")) {
+                    pkg_fallback_path = vise::luau::resolve_package_module_path(
+                        self.package_->root, name_view.substr(4u));
+                }
             }
-            chunk_name = "@lib/" + module_key + ".luau";
+            if (pkg_fallback_path) {
+                std::error_code canonical_ec;
+                const auto canonical = std::filesystem::canonical(*pkg_fallback_path, canonical_ec);
+                const auto key_utf8 = (canonical_ec ? *pkg_fallback_path : canonical).generic_u8string();
+                file_key.assign(key_utf8.begin(), key_utf8.end());
+                error = read_module_file(*pkg_fallback_path, self.runtime_->limits.max_source_bytes, source);
+                chunk_name = "@" + self.package_->id + "/scripts/lib/" + module_key + ".luau";
+            } else {
+                error = read_module(self.runtime_->directory->directory(), name_view,
+                                    self.runtime_->limits.max_source_bytes, source, &file_key);
+                if (!error) {
+                    remember_module_version(self.runtime_->module_fingerprints,
+                                            self.runtime_->directory->directory(), module_key, source);
+                } else {
+                    self.runtime_->module_fingerprints.erase(module_key);
+                }
+                chunk_name = "@lib/" + module_key + ".luau";
+            }
         }
         // Package-local names are validated without the two-byte `@/` prefix,
         // and they get their own budget so local imports cannot crowd out the
@@ -11536,7 +11557,7 @@ int Script::require_module(lua_State* vm)
             }
         }
         if (error)
-            luaL_errorL(vm, "%s", error);
+            luaL_errorL(vm, "%s (%s)", error, module_key.c_str());
     } catch (const std::bad_alloc&) {
         luaL_errorL(vm, "require() out of memory");
     }
