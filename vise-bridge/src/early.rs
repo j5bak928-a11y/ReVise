@@ -15,6 +15,26 @@ pub fn libraries(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The `.dll` files another mod's installer put into `folder`, VISE's own `windows` folder, because it saw ViceHook.dll
+/// there. LARP loads such a file before the game starts. Left out: VISE's own files, a file that names one of them (it
+/// needs VISE running), and one that is in the player's `early` folder too.
+pub fn strangers(folder: &Path, early: &Path) -> Vec<PathBuf> {
+    const OWN: [&str; 2] = ["vicehook.dll", "vise_core.dll"];
+    let stem = |path: &Path| path.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+    let mut files = libraries(folder);
+    files.retain(|file| {
+        let name = file.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        name.ends_with(".dll")
+            && !OWN.contains(&name.as_str())
+            && !libraries(early).iter().any(|other| stem(other) == stem(file))
+            && std::fs::read(file).is_ok_and(|mut bytes| {
+                bytes.make_ascii_lowercase();
+                !OWN.iter().any(|own| bytes.windows(own.len()).any(|part| part == own.as_bytes()))
+            })
+    });
+    files
+}
+
 /// The value of `key` under `[section]` in the text of an ini file, or of a TOML file for a plain value. No section is the
 /// part before the first one.
 pub fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
@@ -121,6 +141,28 @@ mod tests {
         let names: Vec<_> = libraries(&dir).iter().map(|p| p.file_name().unwrap().to_owned()).collect();
         assert_eq!(names, ["A.ASI", "b.dll"]);
         assert!(libraries(&dir.join("none")).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn finds_what_an_installer_put_beside_vicehook() {
+        let dir = folder("strangers");
+        let early = dir.join("early");
+        fs::create_dir_all(&early).unwrap();
+        for (name, text) in [
+            ("ViceHook.dll", "x"),
+            ("vise_core.dll", "x"),
+            ("vise-menu.asi", "x"),
+            ("Archives.dll", "x"),
+            ("Archives.ini", "x"),
+            ("Needs.dll", "..VICEHOOK.dll.."),
+            ("Twice.dll", "x"),
+            ("early/twice.asi", "x"),
+        ] {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        assert_eq!(strangers(&dir, &early), [dir.join("Archives.dll")]);
+        assert!(strangers(&dir.join("none"), &early).is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 

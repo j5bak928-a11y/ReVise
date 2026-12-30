@@ -349,6 +349,14 @@ void load_companion_modules()
          !ec && it != end; it.increment(ec)) {
         if (std::error_code file_ec; !it->is_regular_file(file_ec))
             continue; // a plugin's own data, written beside vise_core.dll
+        std::string kind = path_utf8(it->path().extension());
+        std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (kind != ".dll" && kind != ".asi")
+            continue; // settings and data of a mod whose installer took this folder for ViceHook's
+        // Loaded from there before the game started: a second copy would change the game twice.
+        if (std::error_code file_ec; kind == ".dll" && !g_data_dir.empty() &&
+            std::filesystem::exists(std::filesystem::path(g_data_dir) / "early" / it->path().filename(), file_ec))
+            continue;
         if (void* const module = dlopen(it->path().c_str(), RTLD_NOW)) {
             // ViceHook.dll: the plugins that import it call VISE's ViceHook bridge through this table.
             if (void* const bind = dlsym(module, "vise_vh_shim_bind")) {

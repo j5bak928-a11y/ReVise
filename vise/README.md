@@ -53,6 +53,7 @@ Based on [upstream v1.2.0](https://github.com/letilav0/VISE/tree/bfa75e3b29f73e7
   - A plugin that an installed mod already brings is not loaded a second time, and the log says so.
 - Windows libraries (`.dll` or `.asi`) that have to load before the game reads its first file go in `.pengvin/data/vise/early/`, with the files that came with them. Mods made for the `mods` folder of LARP or a fork of it, such as VODKA, are such libraries. VISE makes the folder and loads what is right inside it at the next start.
   - They see the game in the list of loaded modules, as on LARP and its forks (VODKA among them), from the moment their own start-up code runs.
+  - A `.dll` that the installer of another mod put into VISE's own `windows` folder, because ViceHook.dll is there, loads as early. An update of VISE deletes it there, so move it to `early`.
   - They see the program as `larp.exe`, as some only start in a program they know. To show another name, put `program = vodka.exe` under `[early]` in `.pengvin/data/vise/vise.ini`; `program = off` shows the real one.
   - A library that an installed mod already brings is not loaded a second time, and the log says so. A mod that is turned off does not count. A VISE plugin does nothing here: the log says to move it to `user-plugins`.
 - Live script editing: save a script in `user-scripts` or a mod's `scripts` folder and the running game loads it.

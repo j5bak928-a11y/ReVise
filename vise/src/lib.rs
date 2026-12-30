@@ -604,6 +604,25 @@ fn load_own_early(host: Host, folder: &Path, mods_dir: &Path) {
     }
 }
 
+/// Loads what the installer of another mod put into VISE's `windows` folder, while the game has read nothing yet.
+fn load_strangers(host: Host, folder: &Path, own_early: &Path) {
+    for file in early::strangers(folder, own_early) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        host.log(LogLevel::Info, &format!("vise: early: loading {name} from {}", folder.display()));
+        match early::load(&file) {
+            Ok(_) => host.log(
+                LogLevel::Warn,
+                &format!(
+                    "vise: early: {name} loaded before the game starts. An update of VISE deletes it there: move it, with \
+                     the files that came with it, to {}",
+                    own_early.display()
+                ),
+            ),
+            Err(err) => host.log(LogLevel::Error, &format!("vise: early: {name} did not load: {err}")),
+        }
+    }
+}
+
 impl NativeMod for ViseMod {
     const HAS_OVERLAY: bool = true;
     const HAS_KEY_LISTENER: bool = true;
@@ -615,6 +634,7 @@ impl NativeMod for ViseMod {
         let mods_dir = Path::new(host.mod_dir()).parent().unwrap_or(Path::new(""));
         set_early_program(host, &data_dir.join("vise.ini"));
         load_own_early(host, &data_dir.join("early"), mods_dir);
+        load_strangers(host, &Path::new(host.mod_dir()).join("windows"), &data_dir.join("early"));
         let scripts_stage = data_dir.join("scripts");
         // The player's own, in the data folder: an update of VISE replaces its mod folder whole.
         let own_scripts = data_dir.join("user-scripts");
