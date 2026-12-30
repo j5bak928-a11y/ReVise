@@ -262,6 +262,9 @@ struct MenuPage {
     std::string id;
     std::string subtitle;
     std::vector<MenuRow> rows;
+    // Compatibility aliases from removed legacy row_ids on this page to their new
+    // canonical row_ids (e.g. same-category vehicle variants moved into model submenus).
+    std::vector<std::pair<std::string, std::string>> legacy_row_aliases;
     bool searchable = false;
     // False on pages addressed by a position in a list that changes (the page
     // for spawned object #N, nearby NPC #N): a key bound there would later act
@@ -588,9 +591,11 @@ public:
     // Explains Secondary on the highlighted row, translated. Empty when it cannot be pinned.
     [[nodiscard]] std::string startup_pin_hint() const;
 
-    // Builds the row's page fresh (English, ids assigned) and returns that row.
+    // Builds the row's page fresh (English, ids assigned) and returns that row
+    // (resolving legacy_row_aliases when needed).
     // OVERLAY THREAD ONLY (same as run_row_by_id).
-    [[nodiscard]] std::optional<MenuRow> find_row_by_id(std::string_view row_id);
+    [[nodiscard]] std::optional<MenuRow> find_row_by_id(std::string_view row_id,
+                                                        bool* out_page_bindable = nullptr);
     // Builds a single untranslated page snapshot with stable row ids assigned.
     // Returns std::nullopt when no builder is installed or `page_id` falls back
     // to another page (e.g. unknown page falling back to "main").

@@ -125,11 +125,12 @@ public:
 
     // Translates `key` into the active language:
     //   1. Exact JSON override for the active language
-    //   2. JSON override prefix followed by a runtime value
-    //   3. Exact built-in translation (e.g. zh-CN)
-    //   4. Built-in dynamic pattern (e.g. "Recently Spawned Vehicles (3)", "N menus")
-    //   5. Built-in prefix followed by a runtime value
-    //   6. Original English `key`
+    //   2. Non-zh-CN: JSON override prefix followed by a runtime value
+    //      zh-CN: exact built-in translation, then built-in dynamic/structured
+    //      rules (so a broad JSON prefix override such as "Spawning " does not
+    //      shadow structured translations like "Spawning NPC: Cop..."), then
+    //      JSON override prefix, then built-in stem/prefix rules
+    //   3. Original English `key`
     [[nodiscard]] std::string translate(std::string_view key) const;
     [[nodiscard]] std::string translate_in(std::string_view code, std::string_view key) const;
 

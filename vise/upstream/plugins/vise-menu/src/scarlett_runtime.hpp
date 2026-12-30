@@ -680,7 +680,8 @@ struct AsyncEntityTask {
 [[nodiscard]] inline vise::NativeCall make_vehicle_create_task_call(uint64_t model,
                                                                      vise::Vec3 pos,
                                                                      float heading_rad,
-                                                                     uint32_t token) noexcept {
+                                                                     uint32_t token,
+                                                                     bool preset_hash_mode = false) noexcept {
     vise::NativeCall call{};
     call.push_u64(model);
     call.push_u64(0u);
@@ -689,7 +690,7 @@ struct AsyncEntityTask {
     call.push_vec3(pos);
     call.push_f32(heading_rad);
     call.push_u64(0x10100u);
-    call.push_u64(0u);
+    call.push_u64(preset_hash_mode ? 0x0001000000000000ull : 0u);
     call.push_u64(0u);
     call.push_u64(0xBF80000000000000ull);
     call.push_u64(0u);
@@ -703,7 +704,8 @@ struct AsyncEntityTask {
                                               vise::Vec3 pos,
                                               float heading_rad,
                                               AsyncEntityTask& out_task,
-                                              std::string* out_reason = nullptr) noexcept;
+                                              std::string* out_reason = nullptr,
+                                              bool preset_hash_mode = false) noexcept;
 
 // WEAPON::_CREATE_WEAPON_OBJECT_ASYNC copies a 0x90-byte setup block, then
 // reads the cancellation token and script result type from cells 18 and 19.

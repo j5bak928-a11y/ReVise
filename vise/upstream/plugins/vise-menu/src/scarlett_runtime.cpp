@@ -4901,7 +4901,8 @@ bool submit_vehicle_create_task(const natives::Invoker& inv,
                                 vise::Vec3 pos,
                                 float heading_rad,
                                 AsyncEntityTask& out_task,
-                                std::string* out_reason) noexcept {
+                                std::string* out_reason,
+                                bool preset_hash_mode) noexcept {
     if (async_entity_task_pinned(out_task)) {
         assign_diag_reason(out_reason, "holder_still_pinned");
         return false;
@@ -4928,7 +4929,7 @@ bool submit_vehicle_create_task(const natives::Invoker& inv,
         return false;
     }
 
-    auto call = make_vehicle_create_task_call(model, pos, heading_rad, token);
+    auto call = make_vehicle_create_task_call(model, pos, heading_rad, token, preset_hash_mode);
     bool called = false;
     {
         ProgramLend lend{};
