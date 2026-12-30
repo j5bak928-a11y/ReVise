@@ -57,7 +57,9 @@ namespace ReVISEApp
         public ModStatus Status;
         public string StatusLabel;
         public string Reason;
+        public string Description;
         public string LastRunNote;
+        public bool HasSettings;
         public bool CanToggle;
         public bool CanRemove;
         public bool NeedsOutfittersSetup;
@@ -750,6 +752,11 @@ namespace ReVISEApp
                             lastRun.PerModNote.TryGetValue(stem, out lastNote);
                     }
                     entry.LastRunNote = lastNote;
+                    string settingsDir = enabled ? dir : Path.GetDirectoryName(dir);
+                    entry.HasSettings = !string.IsNullOrEmpty(settingsDir) &&
+                        (File.Exists(Path.Combine(settingsDir, stem + ".ini")) ||
+                         File.Exists(Path.Combine(settingsDir, stem + ".json")) ||
+                         File.Exists(Path.Combine(settingsDir, stem + ".cfg")));
 
                     string kindText = category == ModCategory.Plugin ? "Plugin" : "Early DLL";
                     if (li.IsShviPlugin) kindText = "ScriptHook VI";
@@ -840,6 +847,7 @@ namespace ReVISEApp
                     if (!File.Exists(manifest)) continue;
                     string name = sub.Name;
                     string ver = null;
+                    string desc = null;
                     try
                     {
                         string json = File.ReadAllText(manifest);
@@ -847,6 +855,8 @@ namespace ReVISEApp
                         if (nm.Success) name = nm.Groups[1].Value;
                         Match vm = Regex.Match(json, @"""version""\s*:\s*""([^""]+)""");
                         if (vm.Success) ver = vm.Groups[1].Value;
+                        Match dm = Regex.Match(json, @"""description""\s*:\s*""([^""]+)""");
+                        if (dm.Success) desc = dm.Groups[1].Value;
                     }
                     catch { }
 
@@ -854,6 +864,7 @@ namespace ReVISEApp
                     entry.Id = "package:" + sub.Name.ToLowerInvariant();
                     entry.Name = name;
                     entry.Version = ver;
+                    entry.Description = desc;
                     entry.Category = ModCategory.Package;
                     entry.CategoryLabel = "VISE Package";
                     entry.PrimaryPath = sub.FullName;
@@ -888,6 +899,7 @@ namespace ReVISEApp
                     if (id.Equals("vise", StringComparison.OrdinalIgnoreCase)) continue;
                     Match nm = Regex.Match(text, @"(?m)^\s*name\s*=\s*""([^""]+)""");
                     Match vm = Regex.Match(text, @"(?m)^\s*version\s*=\s*""([^""]+)""");
+                    Match dm = Regex.Match(text, @"(?m)^\s*description\s*=\s*""([^""]+)""");
 
                     bool on;
                     if (!enabledMap.TryGetValue(id, out on)) on = false;
@@ -897,6 +909,7 @@ namespace ReVISEApp
                     entry.WingVInModId = id;
                     entry.Name = nm.Success ? nm.Groups[1].Value : NiceModName(id);
                     entry.Version = vm.Success ? vm.Groups[1].Value : null;
+                    entry.Description = dm.Success ? dm.Groups[1].Value : null;
                     entry.Category = ModCategory.WingVInMod;
                     entry.CategoryLabel = "WingVIn Mod";
                     entry.PrimaryPath = sub.FullName;
