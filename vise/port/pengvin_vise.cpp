@@ -3029,6 +3029,8 @@ void init_game_ui_runtime(uint64_t base, uint32_t image_size, const char* script
 
 struct OverlayContext {
     const pengvin_overlay_t* surface = nullptr; // OverlayUi's recording surface, during an overlay frame
+    const pengvin_overlay_t* hud_surface = nullptr; // the host's surface, during the HUD pass before that frame
+    uint64_t* hud_clip_depth = nullptr; // the HUD pass's open clip rects, which its scope closes after a callback
     std::atomic<std::thread::id> frame_thread{};
     vise::port::OverlayUi ui;
     vise::port::ScriptFonts fonts;
@@ -3058,6 +3060,17 @@ const pengvin_overlay_t* frame_surface(OverlayContext* o) noexcept
     if (!o || o->frame_thread.load(std::memory_order_acquire) != std::this_thread::get_id())
         return nullptr;
     return o->surface;
+}
+
+// For what draws or measures but is no widget. Plugins also use the bridge in register_hud callbacks, as on
+// Windows, where one ImGui frame spans the HUD pass and the windows. Windows and widgets stay in the overlay frame.
+const pengvin_overlay_t* draw_surface(OverlayContext* o) noexcept
+{
+    if (const auto* s = frame_surface(o))
+        return s;
+    if (!o || o->frame_thread.load(std::memory_order_acquire) != std::this_thread::get_id())
+        return nullptr;
+    return o->hud_surface;
 }
 
 // Frees a canvas off the overlay pass's thread or outside a pass, where canvas_destroy cannot: through
@@ -3482,15 +3495,17 @@ void VISE_CALL luau_pop_color(void* ctx, int count)
 struct ForegroundDraw {
     OverlayContext* o;
     const pengvin_overlay_t* s;
+    bool recorded; // in the overlay frame, not the HUD pass, which draws at once
     uint64_t prev = 0u;
-    explicit ForegroundDraw(void* ctx) : o(static_cast<OverlayContext*>(ctx)), s(frame_surface(o))
+    explicit ForegroundDraw(void* ctx)
+        : o(static_cast<OverlayContext*>(ctx)), s(draw_surface(o)), recorded(s && s == o->surface)
     {
-        if (s)
+        if (recorded)
             prev = o->ui.begin_foreground();
     }
     ~ForegroundDraw()
     {
-        if (s)
+        if (recorded)
             o->ui.end_foreground(prev);
     }
     ForegroundDraw(const ForegroundDraw&) = delete;
@@ -3598,13 +3613,13 @@ uint32_t VISE_CALL luau_load_font(void* ctx, const char* path, float size_px)
 int VISE_CALL luau_push_font(void* ctx, uint32_t font_id)
 {
     auto* o = static_cast<OverlayContext*>(ctx);
-    return (frame_surface(o) && o->fonts.push_font(font_id)) ? 1 : 0;
+    return (draw_surface(o) && o->fonts.push_font(font_id)) ? 1 : 0;
 }
 
 void VISE_CALL luau_pop_font(void* ctx)
 {
     auto* o = static_cast<OverlayContext*>(ctx);
-    if (frame_surface(o))
+    if (draw_surface(o))
         o->fonts.pop_font();
 }
 
@@ -3614,7 +3629,7 @@ void VISE_CALL luau_measure_text(void* ctx, const char* text, uint32_t font_id, 
     if (out_w) *out_w = 0.0f;
     if (out_h) *out_h = 0.0f;
     auto* o = static_cast<OverlayContext*>(ctx);
-    const auto* s = frame_surface(o);
+    const auto* s = draw_surface(o);
     if (!s || !text)
         return;
     ImFont* font = font_id != 0u ? o->fonts.find(font_id) : o->fonts.current();
@@ -3641,14 +3656,14 @@ void VISE_CALL luau_draw_text_ex(void* ctx, float x, float y, const char* text,
 
 uint32_t VISE_CALL luau_create_canvas(void* ctx, uint32_t w, uint32_t h)
 {
-    const auto* s = frame_surface(static_cast<OverlayContext*>(ctx));
+    const auto* s = draw_surface(static_cast<OverlayContext*>(ctx));
     if (!s || !s->canvas_create) return 0;
     return s->canvas_create(s->ctx, w, h);
 }
 
 int VISE_CALL luau_update_canvas(void* ctx, uint32_t id, const uint8_t* rgba, size_t len, uint32_t stride)
 {
-    const auto* s = frame_surface(static_cast<OverlayContext*>(ctx));
+    const auto* s = draw_surface(static_cast<OverlayContext*>(ctx));
     if (!s || !s->canvas_update) return 0;
     return s->canvas_update(s->ctx, id, rgba, len, stride) ? 1 : 0;
 }
@@ -3664,7 +3679,7 @@ int VISE_CALL luau_draw_canvas(void* ctx, uint32_t id, float x, float y, float w
 
 void VISE_CALL luau_destroy_canvas(void* ctx, uint32_t id)
 {
-    const auto* s = frame_surface(static_cast<OverlayContext*>(ctx));
+    const auto* s = draw_surface(static_cast<OverlayContext*>(ctx));
     if (s && s->canvas_destroy)
         s->canvas_destroy(s->ctx, id);
     else if (!s)
@@ -3673,7 +3688,7 @@ void VISE_CALL luau_destroy_canvas(void* ctx, uint32_t id)
 
 void VISE_CALL luau_get_viewport_size(void* ctx, float* out_w, float* out_h)
 {
-    const auto* s = frame_surface(static_cast<OverlayContext*>(ctx));
+    const auto* s = draw_surface(static_cast<OverlayContext*>(ctx));
     if (s) {
         if (out_w) *out_w = s->width;
         if (out_h) *out_h = s->height;
@@ -3687,16 +3702,25 @@ void VISE_CALL luau_push_clip_rect(void* ctx, float x, float y, float w, float h
 {
     const ForegroundDraw fg(ctx);
     const auto* s = fg.s;
-    if (s && s->push_clip)
+    if (s && s->push_clip) {
         s->push_clip(s->ctx, x, y, w, h);
+        if (!fg.recorded && fg.o->hud_clip_depth)
+            ++*fg.o->hud_clip_depth;
+    }
 }
 
 void VISE_CALL luau_pop_clip_rect(void* ctx)
 {
     const ForegroundDraw fg(ctx);
     const auto* s = fg.s;
-    if (s && s->pop_clip)
-        s->pop_clip(s->ctx);
+    if (!s || !s->pop_clip)
+        return;
+    if (!fg.recorded && fg.o->hud_clip_depth) {
+        if (*fg.o->hud_clip_depth == 0u)
+            return;
+        --*fg.o->hud_clip_depth;
+    }
+    s->pop_clip(s->ctx);
 }
 
 void VISE_CALL luau_draw_rect_outline(void* ctx, float x, float y, float w, float h,
@@ -3791,7 +3815,7 @@ void VISE_CALL luau_draw_text_px(void* ctx, float x, float y, const char* text, 
 void VISE_CALL luau_measure_text_px(void* ctx, const char* text, float size_px, int32_t weight,
                                     float* out_w, float* out_h)
 {
-    HudDrawState state{frame_surface(static_cast<OverlayContext*>(ctx))};
+    HudDrawState state{draw_surface(static_cast<OverlayContext*>(ctx))};
     hud_measure_text_px(&state, luau_cstr_view(text), size_px, weight, out_w, out_h);
 }
 
@@ -7783,7 +7807,13 @@ void pengvin_vise_overlay(const pengvin_overlay_t* surface) noexcept
     if (g_core->pause_plugins_child_active() || g_core->pause_plugins_transition_mask_active())
         g_core->render_pause_plugins_backdrop(draw);
     vise::port::vicehook::set_hud_surface(surface);
+    g_overlay_ctx.hud_surface = surface;
+    g_overlay_ctx.hud_clip_depth = &hud_state.clip_depth;
+    g_overlay_ctx.frame_thread.store(std::this_thread::get_id(), std::memory_order_release);
     g_core->dispatch_hud(&draw, &scope);
+    g_overlay_ctx.frame_thread.store(std::thread::id{}, std::memory_order_release);
+    g_overlay_ctx.hud_clip_depth = nullptr;
+    g_overlay_ctx.hud_surface = nullptr;
     vise::port::vicehook::set_hud_surface(nullptr);
     if (g_core->pause_plugins_open() || g_core->pause_plugins_native_return_armed()) {
         const auto now_ms = static_cast<uint64_t>(
