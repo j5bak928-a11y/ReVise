@@ -20,7 +20,9 @@ $address = "http://localhost:$port"; New-Item -ItemType Directory -Path $web | O
 $server = Start-Job -ArgumentList "$address/", $web { param($at, $web)
     $listener = New-Object Net.HttpListener; $listener.Prefixes.Add($at); $listener.Start()
     while ($true) {
-        $c = $listener.GetContext(); $file = Join-Path $web $c.Request.Url.AbsolutePath.TrimStart('/')
+        $c = $listener.GetContext()
+        if ($c.Request.Url.AbsolutePath -eq '/stop') { $c.Response.Close(); $listener.Stop(); break }
+        $file = Join-Path $web $c.Request.Url.AbsolutePath.TrimStart('/')
         $b = [IO.File]::ReadAllBytes($file); if ($file -like '*.json') { $c.Response.ContentType = 'application/json' }
         $c.Response.ContentLength64 = $b.Length; $c.Response.OutputStream.Write($b, 0, $b.Length); $c.Response.Close()
     }
@@ -64,17 +66,15 @@ try {
     foreach ($f in 'install.ps1', 'update.ps1', 'wingvin.ps1') { Copy-Item (Join-Path $PSScriptRoot $f) $local }
     $localOut = (powershell -NoProfile -ExecutionPolicy Bypass -STA -File "$local\update.ps1" -Folder $root -Quiet -Api 'http://127.0.0.1:1/unreachable' | Out-String)
     Check 'a newer local vise folder installs without GitHub' ($localOut -match '0\.2\.13 is installed' -and (Text "$vise\vise.dll") -eq 'from-local' -and (Text "$root\mods\.pengvin\data\vise\before-update\0.2.11\vise.dll") -eq 'newer')
-    # Release ZIP with ReVISE.exe + .bat helpers updates bundled folder and stages ReVISE.exe.new for -AppDir.
+    # Release ZIP with ReVISE.exe updates bundled folder and stages ReVISE.exe.new for -AppDir.
     $appDir = "$base\app"
     Put "$appDir\ReVISE.exe" 'old-app-exe'
-    Put "$appDir\Update ReVISE.bat" 'old-bat'
     Put "$appDir\vise\mod.toml" "version = `"0.2.13`"`n"
     Put "$appDir\vise\vise.dll" 'old-bundled'
     Put "$new\mod.toml" "version = `"0.2.14`"`n"
     Put "$new\vise.dll" 'v14-dll'
     Copy-Item (Join-Path $PSScriptRoot 'install.ps1') $new -Force
     Put "$base\new\ReVISE.exe" 'new-app-exe-v14'
-    Put "$base\new\Update ReVISE.bat" 'new-bat-v14'
     Release '0.2.14'
     $appOut = (powershell -NoProfile -ExecutionPolicy Bypass -STA -File (Join-Path $PSScriptRoot 'update.ps1') -Folder $root -AppDir $appDir -Quiet -Api "$address/latest.json" | Out-String)
     Check 'update with -AppDir installs in WingVIn, updates bundled files, and stages ReVISE.exe.new' (
@@ -82,9 +82,8 @@ try {
         $appOut -match 'APP_UPDATE ' -and
         (Text "$vise\vise.dll") -eq 'v14-dll' -and
         (Text "$appDir\vise\vise.dll") -eq 'v14-dll' -and
-        (Text "$appDir\Update ReVISE.bat") -eq 'new-bat-v14' -and
         (Text "$appDir\ReVISE.exe.new") -eq 'new-app-exe-v14' -and
         (Text "$appDir\ReVISE.exe") -eq 'old-app-exe'
     )
-} finally { Stop-Job $server; Remove-Job $server -Force; Remove-Item -LiteralPath $base -Recurse -Force }
+} finally { try { Invoke-WebRequest -Uri "$address/stop" -UseBasicParsing -TimeoutSec 2 | Out-Null } catch {}; Remove-Job $server -Force; Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }

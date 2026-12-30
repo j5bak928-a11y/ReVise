@@ -9,7 +9,7 @@ body:
 
         **How to attach your logs (easy way):**
         1. Close the game and WingVIn.
-        2. Double-click **`Make bug report.bat`** in the ReVISE ZIP folder.
+        2. Open **`ReVISE.exe`** and click **`Make Bug Report`**.
         3. Drag the **`ReVISE-bug-report-*.zip`** file it creates on your Desktop into the **Bug report ZIP** box below.
            *(It automatically removes your Windows user name and PC name before zipping.)*
   - type: dropdown
@@ -32,7 +32,7 @@ body:
       label: What happened?
       description: What did you do, what did you expect, and what happened instead?
       placeholder: |
-        1. I added ... with Add mod to ReVISE.bat
+        1. I added ... with ReVISE.exe
         2. I started the game and pressed ...
         3. Instead of ..., the game ...
     validations:
@@ -95,7 +95,7 @@ body:
     attributes:
       label: Bug report ZIP
       description: |
-        Close WingVIn, double-click **`Make bug report.bat`**, and drag the **`ReVISE-bug-report-*.zip`** file from your Desktop into this box.
+        Close WingVIn, open **`ReVISE.exe`**, click **`Make Bug Report`**, and drag the **`ReVISE-bug-report-*.zip`** file from your Desktop into this box.
         Please use the ZIP: raw logs can contain your Windows user name.
         Upload doesn't work? Write 'sent on Discord' here.
     validations:

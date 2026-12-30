@@ -1,5 +1,5 @@
 ﻿# Packs ReVISE and WingVIn logs into one ZIP for a GitHub bug report, with the Windows user name and PC name taken out.
-# Started by "Make bug report.bat". Needs no administrator, downloads nothing and changes nothing in WingVIn.
+# Started by ReVISE.exe. Needs no administrator, downloads nothing and changes nothing in WingVIn.
 #   -Folder <WingVIn folder> -Out <zip path> -Quiet   build the ZIP without questions
 param([string]$Folder, [string]$Out, [switch]$Quiet, [string]$UserName = $env:USERNAME, [string]$ProfileDir = $env:USERPROFILE, [string]$PcName = $env:COMPUTERNAME)
 $ErrorActionPreference = 'Stop'

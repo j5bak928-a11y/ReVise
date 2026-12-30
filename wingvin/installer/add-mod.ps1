@@ -1,6 +1,5 @@
-# Puts mods (ZIP, .7z, folder or file) in the folder where ReVISE loads them. Started by "Add mod to ReVISE.bat"; mods can be
-# dropped on that file or on its window. It needs no administrator, downloads nothing and starts nothing of any mod, except
-# Leonida Outfitters' own Install.bat after asking the player.
+# Puts mods (ZIP, .7z, folder or file) in the folder where ReVISE loads them. Started by ReVISE.exe. It needs no
+# administrator, downloads nothing and starts nothing of any mod, except Leonida Outfitters' own Install.bat after asking.
 #   -Folder <WingVIn folder> -Quiet -Items <paths>   add without questions
 #   -Plan                                            only say what it would do
 param([string]$Folder, [string[]]$Items, [switch]$Quiet, [switch]$Plan, [int64]$TestFreeBytes = -1)
@@ -276,7 +275,7 @@ function Add-Outfitters($work, [string]$dir, [bool]$fromArchive, [string]$folder
     }
     $viceHook = Join-Path $mods 'vise\windows\ViceHook.dll'
     if (-not (Test-Path -LiteralPath $viceHook -PathType Leaf)) {
-        $work.Notes.Add('Leonida Outfitters: mods\vise\windows\ViceHook.dll is missing. Run "Install ReVISE.bat" first.')
+        $work.Notes.Add('Leonida Outfitters: mods\vise\windows\ViceHook.dll is missing. Install ReVISE in ReVISE.exe first.')
         return
     }
     $need = [int64](3.5 * 1GB)
@@ -374,7 +373,7 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         $id = [regex]::Match([IO.File]::ReadAllText($toml), '(?m)^\s*id\s*=\s*"([^"]+)"').Groups[1].Value
         if (-not $id) { $id = Split-Path $path -Leaf }
         if (-not $libraries) { Mark-SkippedTree $work $path; $work.Notes.Add("${id}: a mod for WingVIn without a Windows library in it.") }
-        elseif ($id -eq 'vise') { Mark-SkippedTree $work $path; $work.Notes.Add('ReVISE itself: use "Install ReVISE.bat" for that.') }
+        elseif ($id -eq 'vise') { Mark-SkippedTree $work $path; $work.Notes.Add('ReVISE itself: use Install & Update in ReVISE.exe for that.') }
         elseif (-not (Test-Id $id)) { Mark-SkippedTree $work $path; $work.Notes.Add("${id}: not a name for a mod.") }
         else { Add-Tree $work $path (Join-Path $mods $id); $work.Enable.Add($id); $work.Mods.Add("$id  (mod for WingVIn)") }
         return
@@ -680,7 +679,7 @@ function Copy-Work($work, [string]$mods) {
 # Looks at the mods; what was unpacked for it stays in .Temp until Close-Plan.
 function Open-Plan([string[]]$paths, [string]$root) {
     $mods = Join-Path $root 'mods'
-    if (-not (Test-Path -LiteralPath (Join-Path $mods 'vise\vise.dll'))) { throw 'ReVISE is not in this WingVIn yet. Start "Install ReVISE.bat" first.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $mods 'vise\vise.dll'))) { throw 'ReVISE is not in this WingVIn yet. Install ReVISE in ReVISE.exe first.' }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('revise-mod-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temp | Out-Null
     try { return [pscustomobject]@{ Work = Get-Work $paths $mods $temp; Mods = $mods; Temp = $temp } }

@@ -1,7 +1,7 @@
-# Gets the newest ReVISE from its GitHub releases and installs it. Started by "Update ReVISE.bat". It needs no administrator,
+# Gets the newest ReVISE from its GitHub releases and installs it. Started by ReVISE.exe. It needs no administrator,
 # asks before it downloads, checks the ZIP against GitHub's checksum, and keeps the version it replaces.
 #   -Folder <WingVIn folder> -Quiet   update there without questions
-#   -AppDir <ReVISE app folder>       also update ReVISE.exe, .bat files and bundled vise\ there
+#   -AppDir <ReVISE app folder>       also update ReVISE.exe and bundled vise\ there
 #   -Api <address>                    another place to ask, for tests
 param([string]$Folder, [string]$AppDir, [switch]$Quiet, [string]$Api = 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest')
 $ErrorActionPreference = 'Stop'
@@ -41,7 +41,7 @@ try {
     $Folder = (Get-Item -LiteralPath $Folder).FullName
     $vise = Join-Path $Folder 'mods\vise'
     $old = Get-Version $vise
-    if (-not $old) { throw "ReVISE is not installed in $Folder. Use `"Install ReVISE.bat`" first." }
+    if (-not $old) { throw "ReVISE is not installed in $Folder. Install ReVISE in ReVISE.exe first." }
 
     $from = $null
     $zipRoot = $null
@@ -97,7 +97,7 @@ try {
     }
     Ensure-ViseIni (Join-Path $Folder 'mods')
 
-    # Also update ReVISE.exe, .bat helpers and bundled vise\ when updating from a release ZIP.
+    # Also update ReVISE.exe and bundled vise\ when updating from a release ZIP.
     $stagedExe = $null
     if ($zipRoot -and (Test-Path -LiteralPath "$zipRoot\ReVISE.exe" -PathType Leaf)) {
         $targetApp = $null
@@ -110,12 +110,6 @@ try {
             }
         }
         if ($targetApp) {
-            foreach ($bat in 'Install ReVISE.bat', 'Add mod to ReVISE.bat', 'Update ReVISE.bat', 'Make bug report.bat') {
-                $srcBat = Join-Path $zipRoot $bat
-                if (Test-Path -LiteralPath $srcBat -PathType Leaf) {
-                    try { Copy-Item -LiteralPath $srcBat -Destination (Join-Path $targetApp $bat) -Force } catch {}
-                }
-            }
             $bundledDir = Join-Path $targetApp 'vise'
             if ((Test-Path -LiteralPath $bundledDir -PathType Container) -and ($bundledDir.TrimEnd('\') -ine $vise.TrimEnd('\'))) {
                 try { Copy-Tree $from $bundledDir $names } catch {}

@@ -15,17 +15,17 @@ Everything else is VISE's: see [vise/README.md](vise/README.md).
 
 ## Download
 
-Get the ZIP from [Releases](https://github.com/j5bak928-a11y/ReVise/releases), unpack it and start `Install ReVISE.bat`: it
-finds WingVIn and puts ReVISE in the right place. The steps by hand are there too. It is a beta: back up your saves first.
+Get the ZIP from [Releases](https://github.com/j5bak928-a11y/ReVise/releases), unpack it and open `ReVISE.exe`: it finds
+WingVIn, backs up your saves, installs and updates ReVISE, and manages your mods. It is a beta: back up your saves first.
 
 ## Which mods work
 
 Most mods made for VISE should work, but not every one is tested.
 
-To add a mod, drop its ZIP, .7z, folder or file on `Add mod to ReVISE.bat`, or start that file and drop mods on its window. It
-picks the right folder, shows what it will add, and keeps your settings and the files it replaces. For Leonida Outfitters,
-it asks first and then guides you through the mod's own `Install.bat` (copying the `ViceHook.dll` path to your clipboard);
-for all other mods it starts nothing from the mod. By hand:
+To add a mod, drop its ZIP, `.7z`, folder, `.asi`, `.dll`, or `.luau` onto `ReVISE.exe`. It picks the right folder, keeps your
+settings and replaced files, and lets you turn mods on/off or remove them in the same window. For Leonida Outfitters, it asks
+first and then guides you through the mod's own `Install.bat` (copying the `ViceHook.dll` path to your clipboard); for all other
+mods it starts nothing from the mod. By hand:
 
 | Mod | What it needs |
 |---|---|

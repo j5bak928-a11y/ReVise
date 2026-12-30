@@ -1,4 +1,4 @@
-# Puts ReVISE in WingVIn's mods folder and turns it on. Started by "Install ReVISE.bat". It needs no administrator, downloads
+# Puts ReVISE in WingVIn's mods folder and turns it on. Started by ReVISE.exe. It needs no administrator, downloads
 # nothing, and changes only mods\vise, the line "vise" in WingVIn's list of mods that are on, and creates vise.ini if missing.
 #   -Folder <WingVIn folder> -Quiet   install there without questions
 #   -Find                             only print the WingVIn folders it finds
