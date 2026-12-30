@@ -7,53 +7,22 @@
 //! - `mods/`: `mods/stream` models, `mods/textures` textures and `mods/<mount>/` files.
 
 use pengvin_mod::{Host, LogLevel, NativeMod, declare_mod};
-use vise_bridge::{ViseClient, ViseRegistration, resolve_subdir};
+use vise_bridge::{ViseClient, ViseRegistration, early, resolve_subdir};
 
 struct ViseFiles {
     client: ViseClient,
 }
 
-#[cfg(windows)]
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn LoadLibraryExW(path: *const u16, file: *mut std::ffi::c_void, flags: u32) -> *mut std::ffi::c_void;
-}
-
 /// Loads every library of `folder`, by name, for the life of the process. Answers how many there are.
-#[cfg(windows)]
 fn load_early(host: Host, folder: &std::path::Path) -> usize {
-    use std::os::windows::ffi::OsStrExt;
-    /// The folders of the library itself and of Windows, not the current one.
-    const LIBRARY_FOLDER_AND_DEFAULT: u32 = 0x100 | 0x1000;
-    let is_library = |path: &std::path::PathBuf| {
-        let extension = path.extension().map(|e| e.to_ascii_lowercase());
-        path.is_file() && extension.is_some_and(|e| e == "dll" || e == "asi")
-    };
-    let mut files: Vec<_> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(is_library)
-        .collect();
-    files.sort();
+    let files = early::libraries(folder);
     for file in &files {
-        let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
-        // SAFETY: a NUL-terminated path. The library's own start-up code runs, as it would under its own loader.
-        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), LIBRARY_FOLDER_AND_DEFAULT) };
-        let error = std::io::Error::last_os_error();
-        if module.is_null() {
-            host.log(LogLevel::Error, &format!("{} did not load: {error}", file.display()));
-        } else {
-            host.log(LogLevel::Info, &format!("{} loaded before the game starts", file.display()));
+        match early::load(file) {
+            Ok(_) => host.log(LogLevel::Info, &format!("{} loaded before the game starts", file.display())),
+            Err(error) => host.log(LogLevel::Error, &format!("{} did not load: {error}", file.display())),
         }
     }
     files.len()
-}
-
-#[cfg(not(windows))]
-fn load_early(_: Host, _: &std::path::Path) -> usize {
-    0
 }
 
 impl NativeMod for ViseFiles {

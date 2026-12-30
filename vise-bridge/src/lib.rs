@@ -6,6 +6,10 @@
 //! Because `ViseClient::attach` emits immediately and re-emits on every `vise:ready`, the VISE host
 //! treats duplicate registration events idempotently.
 
+pub mod early;
+#[cfg(windows)]
+mod title_module;
+
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

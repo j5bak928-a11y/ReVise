@@ -27,7 +27,7 @@ use pengvin_mod::{Host, LogLevel, NativeMod, Utf8, declare_mod};
 use script_sync::ScriptSync;
 use texture_staging::TextureStage;
 use vise_bridge::{
-    TOPIC_READY, TOPIC_REGISTER_NATIVES, TOPIC_REGISTER_PLUGIN, TOPIC_REGISTER_SCRIPTS, TOPIC_REGISTER_VFS,
+    TOPIC_READY, TOPIC_REGISTER_NATIVES, TOPIC_REGISTER_PLUGIN, TOPIC_REGISTER_SCRIPTS, TOPIC_REGISTER_VFS, early,
 };
 
 const TOPIC_GAMEUI_READY: &str = "vise.gameui.ready";
@@ -565,6 +565,32 @@ unsafe extern "C" fn on_console_setting(_user: usize, _id: ConfigId, value: bool
     }));
 }
 
+/// Loads the player's own libraries that have to be there before the game reads its first file, and makes their folder.
+fn load_own_early(host: Host, folder: &Path, mods_dir: &Path) {
+    if let Err(err) = fs::create_dir_all(folder) {
+        host.log(LogLevel::Warn, &format!("vise: nothing loaded from {}: {err}", folder.display()));
+        return;
+    }
+    host.log(LogLevel::Info, &format!("vise: mods that load before the game (.dll) go in {}", folder.display()));
+    for file in early::libraries(folder) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(other) = early::also_in_mod(&file, mods_dir) {
+            host.log(LogLevel::Warn, &format!("vise: early: {name} skipped, an installed mod has it: {}", other.display()));
+            continue;
+        }
+        // In the log before it runs: if it stops the game, this line is the last one.
+        host.log(LogLevel::Info, &format!("vise: early: loading {name}"));
+        match early::load(&file) {
+            Ok(early::Loaded { vise_plugin: true }) => host.log(
+                LogLevel::Warn,
+                &format!("vise: early: {name} is a VISE plugin and does nothing here, move it to user-plugins"),
+            ),
+            Ok(_) => host.log(LogLevel::Info, &format!("vise: early: {name} loaded before the game starts")),
+            Err(err) => host.log(LogLevel::Error, &format!("vise: early: {name} did not load: {err}")),
+        }
+    }
+}
+
 impl NativeMod for ViseMod {
     const HAS_OVERLAY: bool = true;
     const HAS_KEY_LISTENER: bool = true;
@@ -573,11 +599,12 @@ impl NativeMod for ViseMod {
 
     fn init(host: Host) -> Result<Self, String> {
         let data_dir = Path::new(host.data_dir());
+        let mods_dir = Path::new(host.mod_dir()).parent().unwrap_or(Path::new(""));
+        load_own_early(host, &data_dir.join("early"), mods_dir);
         let scripts_stage = data_dir.join("scripts");
         // The player's own, in the data folder: an update of VISE replaces its mod folder whole.
         let own_scripts = data_dir.join("user-scripts");
         // Before the staging dir is emptied: it may have the last copy of scripts an update deleted.
-        let mods_dir = Path::new(host.mod_dir()).parent().unwrap_or(Path::new(""));
         let recovered = script_recovery::recover(&scripts_stage, &own_scripts, data_dir, mods_dir);
         match &recovered {
             Ok(files) if files.is_empty() => {}
