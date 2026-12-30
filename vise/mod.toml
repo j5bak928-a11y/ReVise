@@ -1,5 +1,5 @@
 name = "ReVISE"
-version = "0.2.3"
+version = "0.2.4"
 author = "j5bak928-a11y, based on VISE by letilav0"
 description = "VISE 1.2.0 for WingVIn: script extender with Luau runtime, HUD/UI bridge, plugin loader, and optional DevBridge/MCP debugging for the title."
 library = "libvise.so"
