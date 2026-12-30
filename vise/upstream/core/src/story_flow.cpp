@@ -396,6 +396,7 @@ struct StoryFlow::Tick {
     uint8_t original_vm_state = 0;
     bool rejected_non_story = false;
     std::vector<uint32_t> active_nodes{};
+    std::vector<uint32_t> finished_nodes{};
 };
 
 struct StoryFlow::ToggleCall {
@@ -406,6 +407,7 @@ struct StoryFlow::ToggleCall {
     bool desired = false;
     bool succeeded = false;
     std::vector<uint32_t> active_nodes{};
+    std::vector<uint32_t> finished_nodes{};
 };
 #endif
 
@@ -485,6 +487,9 @@ void StoryFlow::install(uintptr_t image, NativeRegistry& natives, bool script_di
     offer(story::flow_active_node_hash, active_node_native, "VISE::_FLOW_ACTIVE_NODE", jump_reason);
     offer(story::flow_refresh_hash, refresh_native, "VISE::_FLOW_REFRESH", jump_reason);
     offer(story::flow_pass_node_hash, pass_node_native, "VISE::_FLOW_PASS_NODE", jump_reason);
+    (void)natives.register_native(story::flow_controller_info_hash, controller_info_native, this, nullptr);
+    (void)natives.register_native(story::flow_finished_count_hash, finished_count_native, this, nullptr);
+    (void)natives.register_native(story::flow_finished_node_hash, finished_node_native, this, nullptr);
 }
 
 bool StoryFlow::read_mission_flag(bool& active) noexcept
@@ -536,6 +541,21 @@ void StoryFlow::schedule_auto_refresh(Clock::time_point now) noexcept
         next_poll_ = {};
         update_pending();
     }
+}
+
+void StoryFlow::clear_cached_controller() noexcept
+{
+    cached_controller_ = 0;
+    cached_runner_ = 0;
+    cached_context_ = 0;
+    cached_api_ = 0;
+    cached_busy_ = 0;
+    cached_byte57_ = 0;
+    cached_byte58_ = 0;
+    cached_ticking_ = false;
+    flow_running_ = false;
+    active_nodes_.clear();
+    finished_nodes_.clear();
 }
 
 void StoryFlow::clear_jump_tracking() noexcept
@@ -752,6 +772,128 @@ vise_status_t VISE_CALL StoryFlow::pass_node_native(void* user, NativeCallContex
     return VISE_OK;
 }
 
+vise_status_t VISE_CALL StoryFlow::controller_info_native(void* user, NativeCallContext& ctx) noexcept
+{
+    if (ctx.arg_count > 1)
+        return VISE_ERR_INVALID_ARG;
+    auto& flow = *static_cast<StoryFlow*>(user);
+    std::unique_lock lock(flow.mutex_, std::try_to_lock);
+    if (!lock.owns_lock() || !flow.jump_supported_)
+        return VISE_ERR_UNAVAILABLE;
+    const auto now = Clock::now();
+    flow.expire_request(now);
+    flow.schedule_auto_refresh(now);
+    if (flow.cached_controller_ == 0 && flow.op_ == Op::none && !flow.vm_faulted_) {
+        flow.refresh_requested_ = true;
+        flow.refresh_deadline_ = now + request_timeout;
+        flow.next_poll_ = {};
+        flow.update_pending();
+    }
+    if (ctx.arg_count == 1) {
+        if (ctx.arg_u64(0) != 1u)
+            return VISE_ERR_INVALID_ARG;
+        ctx.set_return_u64(flow.cached_api_);
+        return VISE_OK;
+    }
+
+    uintptr_t controller = flow.cached_controller_;
+    uintptr_t runner = flow.cached_runner_;
+    uintptr_t context = flow.cached_context_;
+    uint8_t busy = flow.cached_busy_;
+    uint8_t byte57 = flow.cached_byte57_;
+    uint8_t byte58 = flow.cached_byte58_;
+    bool ticking = flow.cached_ticking_;
+    bool running = flow.flow_running_;
+#if defined(VISE_OS_WINDOWS) || defined(VISE_OS_PENGVIN)
+    if (controller != 0 && runner != 0) {
+        struct LiveProbe {
+            uintptr_t controller;
+            uintptr_t runner;
+            uintptr_t context;
+            uintptr_t api;
+            uint8_t busy;
+            uint8_t byte57;
+            uint8_t byte58;
+            bool ticking;
+            bool ok;
+        } probe{controller, runner, context, flow.cached_api_, busy, byte57, byte58, ticking, false};
+        if (!invoke_guarded([](void* raw) {
+                auto& p = *static_cast<LiveProbe*>(raw);
+                if (!readable(p.controller, 59u) || !readable(p.runner, 0x21u))
+                    return;
+                if (read<uintptr_t>(p.controller + 16u) != p.runner)
+                    return;
+                p.api = read<uintptr_t>(p.controller + 8u);
+                p.busy = read<uint8_t>(p.controller + 56u);
+                p.byte57 = read<uint8_t>(p.controller + 57u);
+                p.byte58 = read<uint8_t>(p.controller + 58u);
+                const auto live_ctx = read<uintptr_t>(p.runner + 8u);
+                if (live_ctx != 0 && readable(live_ctx, 0x28u))
+                    p.context = live_ctx;
+                p.ticking = read<uint8_t>(p.runner + 0x20u) != 0u;
+                p.ok = true;
+            }, &probe).faulted && probe.ok) {
+            flow.cached_api_ = probe.api;
+            flow.cached_busy_ = probe.busy;
+            flow.cached_byte57_ = probe.byte57;
+            flow.cached_byte58_ = probe.byte58;
+            flow.cached_context_ = probe.context;
+            flow.cached_ticking_ = probe.ticking;
+            context = probe.context;
+            busy = probe.busy;
+            byte57 = probe.byte57;
+            byte58 = probe.byte58;
+            ticking = probe.ticking;
+            if (busy != 0u)
+                running = false;
+            else if (flow.op_ == Op::none)
+                running = ticking;
+        }
+    }
+#endif
+    const bool op_busy = flow.op_ != Op::none &&
+                         (flow.status_ == story::FlowStatus::queued ||
+                          flow.status_ == story::FlowStatus::running);
+    const bool effective_busy = busy != 0u || op_busy;
+    const bool effective_running = !effective_busy && running;
+    const uint64_t flags = story::pack_flow_ctl_flags(
+        flow.snapshot_valid_ && controller != 0, effective_running, effective_busy,
+        byte57, byte58, ticking);
+    ctx.set_return_u64(controller, 0);
+    ctx.set_return_u64(runner, 1);
+    ctx.set_return_u64(context, 2);
+    ctx.set_return_u64(flags, 3);
+    return VISE_OK;
+}
+
+vise_status_t VISE_CALL StoryFlow::finished_count_native(void* user, NativeCallContext& ctx) noexcept
+{
+    if (ctx.arg_count != 0)
+        return VISE_ERR_INVALID_ARG;
+    auto& flow = *static_cast<StoryFlow*>(user);
+    std::unique_lock lock(flow.mutex_, std::try_to_lock);
+    if (!lock.owns_lock() || !flow.jump_supported_)
+        return VISE_ERR_UNAVAILABLE;
+    const auto now = Clock::now();
+    flow.expire_request(now);
+    flow.schedule_auto_refresh(now);
+    ctx.set_return_u64(static_cast<uint32_t>(flow.finished_nodes_.size()));
+    return VISE_OK;
+}
+
+vise_status_t VISE_CALL StoryFlow::finished_node_native(void* user, NativeCallContext& ctx) noexcept
+{
+    if (ctx.arg_count != 1 || ctx.arg_u64(0) > UINT32_MAX)
+        return VISE_ERR_INVALID_ARG;
+    auto& flow = *static_cast<StoryFlow*>(user);
+    std::unique_lock lock(flow.mutex_, std::try_to_lock);
+    if (!lock.owns_lock() || !flow.jump_supported_)
+        return VISE_ERR_UNAVAILABLE;
+    const auto index = static_cast<uint32_t>(ctx.arg_u64(0));
+    ctx.set_return_u64(index < flow.finished_nodes_.size() ? flow.finished_nodes_[index] : 0u);
+    return VISE_OK;
+}
+
 void StoryFlow::tick(uintptr_t thread, uint32_t allocator_slot) noexcept
 {
     (void)tick_probe(thread, allocator_slot);
@@ -771,7 +913,7 @@ bool StoryFlow::tick_probe(uintptr_t thread, uint32_t allocator_slot) noexcept
     if (!scripts_.pending() && (!pending_.load(std::memory_order_relaxed) || now < next_poll_))
         return false;
 
-    Tick call{*this, thread, {image_, thread, false, false}, allocator_slot, 0, false, {}};
+    Tick call{*this, thread, {image_, thread, false, false}, allocator_slot, 0, false, {}, {}};
     const auto report = invoke_guarded(run_on_story_thread, &call);
     if (report.faulted || call.vm.failed) {
         if (call.vm.entered) {
@@ -785,7 +927,7 @@ bool StoryFlow::tick_probe(uintptr_t thread, uint32_t allocator_slot) noexcept
         if (log_)
             log_(true, call.vm.entered ? "Story Flow: VM call did not complete" :
                                        "Story Flow: fault while probing the script context");
-        cached_controller_ = 0;
+        clear_cached_controller();
         refresh_requested_ = false;
         if (op_ != Op::none) {
             finish(FlowStatus::faulted);
@@ -883,9 +1025,18 @@ void StoryFlow::run_on_story_thread(void* user)
     const auto update_snapshot_from = [&](uintptr_t controller, uintptr_t runner, uintptr_t context,
                                           bool query_vm) {
         flow.cached_controller_ = controller;
+        flow.cached_runner_ = runner;
+        flow.cached_context_ = context;
+        flow.cached_api_ = readable(controller, 16u) ? read<uintptr_t>(controller + 8u) : 0u;
+        flow.cached_busy_ = readable(controller, 57u) ? read<uint8_t>(controller + 56u) : 0u;
+        flow.cached_byte57_ = readable(controller, 58u) ? read<uint8_t>(controller + 57u) : 0u;
+        flow.cached_byte58_ = readable(controller, 59u) ? read<uint8_t>(controller + 58u) : 0u;
         if (dictionary_collect_nodes(read<uintptr_t>(context + 0x18u), tick.active_nodes))
             flow.active_nodes_ = tick.active_nodes;
+        if (dictionary_collect_nodes(read<uintptr_t>(context + 0x20u), tick.finished_nodes))
+            flow.finished_nodes_ = tick.finished_nodes;
         const bool ticking = readable(runner, 0x21u) && read<uint8_t>(runner + 0x20u) != 0u;
+        flow.cached_ticking_ = ticking;
         if (query_vm && !flow.vm_faulted_ && read<uint32_t>(shared + 0xF8u) > is_running) {
             uint64_t running = 0;
             if (!tick.vm.call(shared, is_running, {controller}, &running))
@@ -924,9 +1075,7 @@ void StoryFlow::run_on_story_thread(void* user)
             if (!update_snapshot_from(controller, runner, context, true))
                 return;
         } else {
-            flow.cached_controller_ = 0;
-            flow.flow_running_ = false;
-            flow.active_nodes_.clear();
+            flow.clear_cached_controller();
             flow.snapshot_valid_ = true;
             flow.snapshot_next_auto_refresh_ = now + auto_refresh_interval;
         }
@@ -1199,11 +1348,22 @@ void StoryFlow::run_on_story_thread(void* user)
         if (context_ok)
             active_now = dictionary_live_count(read<uintptr_t>(context + 0x18u));
         const bool is_flow_running = vm_bool(running_raw);
+        flow.cached_controller_ = flow.controller_;
+        flow.cached_runner_ = runner;
+        if (context_ok)
+            flow.cached_context_ = context;
+        flow.cached_api_ = readable(flow.controller_, 16u) ? read<uintptr_t>(flow.controller_ + 8u) : 0u;
+        flow.cached_busy_ = busy;
+        flow.cached_byte57_ = readable(flow.controller_, 58u) ? read<uint8_t>(flow.controller_ + 57u) : 0u;
+        flow.cached_byte58_ = readable(flow.controller_, 59u) ? read<uint8_t>(flow.controller_ + 58u) : 0u;
+        flow.cached_ticking_ = runner20 != 0u;
         flow.flow_running_ = is_flow_running;
         bool arrived = false;
         if (is_flow_running) {
             if (context_ok && dictionary_collect_nodes(read<uintptr_t>(context + 0x18u), tick.active_nodes)) {
                 flow.active_nodes_ = tick.active_nodes;
+                if (dictionary_collect_nodes(read<uintptr_t>(context + 0x20u), tick.finished_nodes))
+                    flow.finished_nodes_ = tick.finished_nodes;
                 flow.snapshot_valid_ = true;
                 flow.snapshot_next_auto_refresh_ = now + auto_refresh_interval;
             }
@@ -1437,7 +1597,7 @@ bool StoryFlow::set_running_sync(uintptr_t thread, bool run) noexcept
     if (op_ != Op::none)
         return false;
 
-    ToggleCall call{*this, thread, {image_, thread, false, false}, 0, run, false, {}};
+    ToggleCall call{*this, thread, {image_, thread, false, false}, 0, run, false, {}, {}};
     const auto report = invoke_guarded(toggle_on_story_thread, &call);
     if (report.faulted || call.vm.failed) {
         if (call.vm.entered) {
@@ -1453,7 +1613,7 @@ bool StoryFlow::set_running_sync(uintptr_t thread, bool run) noexcept
                            ? "Story Flow: VM call did not complete during set_running"
                            : "Story Flow: fault while probing script context during set_running");
         }
-        cached_controller_ = 0;
+        clear_cached_controller();
         return false;
     }
     return call.succeeded;
@@ -1540,9 +1700,18 @@ void StoryFlow::toggle_on_story_thread(void* user)
     const auto now = Clock::now();
     const bool was_running = vm_bool(running);
     flow.cached_controller_ = controller;
+    flow.cached_runner_ = runner;
+    flow.cached_context_ = context;
+    flow.cached_api_ = readable(controller, 16u) ? read<uintptr_t>(controller + 8u) : 0u;
+    flow.cached_busy_ = readable(controller, 57u) ? read<uint8_t>(controller + 56u) : 0u;
+    flow.cached_byte57_ = readable(controller, 58u) ? read<uint8_t>(controller + 57u) : 0u;
+    flow.cached_byte58_ = readable(controller, 59u) ? read<uint8_t>(controller + 58u) : 0u;
+    flow.cached_ticking_ = readable(runner, 0x21u) && read<uint8_t>(runner + 0x20u) != 0u;
     flow.flow_running_ = was_running;
     if (dictionary_collect_nodes(read<uintptr_t>(context + 0x18u), toggle.active_nodes))
         flow.active_nodes_ = toggle.active_nodes;
+    if (dictionary_collect_nodes(read<uintptr_t>(context + 0x20u), toggle.finished_nodes))
+        flow.finished_nodes_ = toggle.finished_nodes;
     flow.snapshot_valid_ = true;
     flow.snapshot_next_auto_refresh_ = now + auto_refresh_interval;
 
@@ -1560,8 +1729,11 @@ void StoryFlow::toggle_on_story_thread(void* user)
 
     const bool now_running = vm_bool(running);
     flow.flow_running_ = now_running;
+    flow.cached_ticking_ = readable(runner, 0x21u) && read<uint8_t>(runner + 0x20u) != 0u;
     if (dictionary_collect_nodes(read<uintptr_t>(context + 0x18u), toggle.active_nodes))
         flow.active_nodes_ = toggle.active_nodes;
+    if (dictionary_collect_nodes(read<uintptr_t>(context + 0x20u), toggle.finished_nodes))
+        flow.finished_nodes_ = toggle.finished_nodes;
     flow.snapshot_valid_ = true;
     flow.snapshot_next_auto_refresh_ = now + auto_refresh_interval;
     toggle.succeeded = (now_running == toggle.desired);

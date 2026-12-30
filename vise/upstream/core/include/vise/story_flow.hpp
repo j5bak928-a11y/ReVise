@@ -48,11 +48,15 @@ private:
     static vise_status_t VISE_CALL active_node_native(void* user, NativeCallContext& ctx) noexcept;
     static vise_status_t VISE_CALL refresh_native(void* user, NativeCallContext& ctx) noexcept;
     static vise_status_t VISE_CALL pass_node_native(void* user, NativeCallContext& ctx) noexcept;
+    static vise_status_t VISE_CALL controller_info_native(void* user, NativeCallContext& ctx) noexcept;
+    static vise_status_t VISE_CALL finished_count_native(void* user, NativeCallContext& ctx) noexcept;
+    static vise_status_t VISE_CALL finished_node_native(void* user, NativeCallContext& ctx) noexcept;
 
     bool read_mission_flag(bool& active) noexcept;
     bool update_mission_flag(Clock::time_point now, bool& active) noexcept;
     void update_pending() noexcept;
     void schedule_auto_refresh(Clock::time_point now) noexcept;
+    void clear_cached_controller() noexcept;
     void finish(story::FlowStatus result) noexcept;
     void clear_jump_tracking() noexcept;
     void expire_request(Clock::time_point now) noexcept;
@@ -93,7 +97,15 @@ private:
     Clock::time_point refresh_deadline_{};
     Clock::time_point snapshot_next_auto_refresh_{};
     uintptr_t cached_controller_ = 0;
+    uintptr_t cached_runner_ = 0;
+    uintptr_t cached_context_ = 0;
+    uintptr_t cached_api_ = 0;
+    uint8_t cached_busy_ = 0;
+    uint8_t cached_byte57_ = 0;
+    uint8_t cached_byte58_ = 0;
+    bool cached_ticking_ = false;
     std::vector<uint32_t> active_nodes_{};
+    std::vector<uint32_t> finished_nodes_{};
 };
 
 } // namespace vise::core

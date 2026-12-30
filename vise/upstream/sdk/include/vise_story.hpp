@@ -20,6 +20,25 @@ inline constexpr uint64_t flow_active_count_hash = 0x5649534553544F06ull;
 inline constexpr uint64_t flow_active_node_hash = 0x5649534553544F07ull;
 inline constexpr uint64_t flow_refresh_hash = 0x5649534553544F08ull;
 inline constexpr uint64_t flow_pass_node_hash = 0x5649534553544F09ull;
+inline constexpr uint64_t flow_controller_info_hash = 0x5649534553544F0Aull;
+inline constexpr uint64_t flow_finished_count_hash = 0x5649534553544F0Bull;
+inline constexpr uint64_t flow_finished_node_hash = 0x5649534553544F0Cull;
+
+inline constexpr uint64_t flow_ctl_flag_valid = 1ull << 0;
+inline constexpr uint64_t flow_ctl_flag_running = 1ull << 1;
+inline constexpr uint64_t flow_ctl_flag_busy = 1ull << 2;
+inline constexpr uint64_t flow_ctl_flag_ticking = 1ull << 24;
+
+constexpr uint64_t pack_flow_ctl_flags(bool valid, bool running, bool busy,
+                                       uint8_t byte57, uint8_t byte58, bool ticking) noexcept
+{
+    return (valid ? flow_ctl_flag_valid : 0ull) |
+           (running ? flow_ctl_flag_running : 0ull) |
+           (busy ? flow_ctl_flag_busy : 0ull) |
+           (static_cast<uint64_t>(byte57) << 8) |
+           (static_cast<uint64_t>(byte58) << 16) |
+           (ticking ? flow_ctl_flag_ticking : 0ull);
+}
 
 inline constexpr int32_t kDefaultPassCode = 0;
 inline constexpr int32_t kMaxPassCode = 4;

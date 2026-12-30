@@ -7,6 +7,7 @@
 
 #include "mission_replay.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <initializer_list>
@@ -51,6 +52,13 @@ std::string hex_id(uint32_t value)
     return buffer;
 }
 
+std::string hex_ptr(uint64_t value)
+{
+    char buffer[24]{};
+    std::snprintf(buffer, sizeof(buffer), "0x%llX", static_cast<unsigned long long>(value));
+    return buffer;
+}
+
 vise_status_t invoke(const vise_host_api_v1& host, uint64_t id, vise_native_ctx_v1& call) noexcept
 {
 #ifdef VISE_OS_WINDOWS
@@ -79,6 +87,82 @@ bool call(const vise_host_api_v1& host, uint64_t id, std::initializer_list<uint6
         *result = static_cast<uint32_t>(native.returns[0]);
     }
     return true;
+}
+
+struct StoryCtlSnapshot {
+    bool available = false;
+    uint64_t controller = 0;
+    uint64_t runner = 0;
+    uint64_t context = 0;
+    uint64_t api = 0;
+    bool valid = false;
+    bool running = false;
+    bool busy = false;
+    uint8_t byte57 = 0;
+    uint8_t byte58 = 0;
+};
+
+StoryCtlSnapshot query_story_ctl(const vise_host_api_v1& host, bool want_api) noexcept
+{
+    StoryCtlSnapshot snap{};
+    vise_native_ctx_v1 info{};
+    info.size = sizeof(info);
+    if (invoke(host, vise::story::flow_controller_info_hash, info) != VISE_OK || info.return_count < 4)
+        return snap;
+    snap.available = true;
+    snap.controller = info.returns[0];
+    snap.runner = info.returns[1];
+    snap.context = info.returns[2];
+    const uint64_t flags = info.returns[3];
+    snap.valid = (flags & vise::story::flow_ctl_flag_valid) != 0;
+    snap.running = (flags & vise::story::flow_ctl_flag_running) != 0;
+    snap.busy = (flags & vise::story::flow_ctl_flag_busy) != 0;
+    snap.byte57 = static_cast<uint8_t>((flags >> 8) & 0xFFu);
+    snap.byte58 = static_cast<uint8_t>((flags >> 16) & 0xFFu);
+    if (want_api) {
+        vise_native_ctx_v1 api_ctx{};
+        api_ctx.size = sizeof(api_ctx);
+        api_ctx.arg_count = 1;
+        api_ctx.args[0] = 1;
+        if (invoke(host, vise::story::flow_controller_info_hash, api_ctx) == VISE_OK &&
+            api_ctx.return_count >= 1)
+            snap.api = api_ctx.returns[0];
+    }
+    return snap;
+}
+
+bool collect_story_nodes(const vise_host_api_v1& host, uint64_t count_hash, uint64_t node_hash,
+                         uint32_t limit, std::vector<uint32_t>& out, uint32_t& total)
+{
+    out.clear();
+    total = 0;
+    if (!call(host, count_hash, {}, &total))
+        return false;
+    const uint32_t take = std::min(total, limit);
+    out.reserve(take);
+    for (uint32_t i = 0; i < take; ++i) {
+        uint32_t id = 0;
+        if (!call(host, node_hash, {i}, &id))
+            return false;
+        if (id != 0)
+            out.push_back(id);
+    }
+    return true;
+}
+
+void format_node_list(uint64_t runner, uint64_t state, const std::vector<uint32_t>& nodes,
+                      std::string& output)
+{
+    output = "runner " + hex_ptr(runner) + "  state " + hex_ptr(state);
+    char hex8[10]{};
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        if ((i % 8u) == 0u)
+            output += '\n';
+        else
+            output += ' ';
+        std::snprintf(hex8, sizeof(hex8), "%08X", static_cast<unsigned>(nodes[i]));
+        output += hex8;
+    }
 }
 
 bool inspect_threads(const vise_host_api_v1& host,
@@ -176,9 +260,56 @@ int ViceHookFlow::run(const vise_host_api_v1& host, const vise_vh_compat_service
         return 1;
     }
     if (command == "start" || command == "stop" || command == "post" ||
-        command == "pass" || command == "arm" ||
-        command == "node" || command == "guid" || command == "finished") {
+        command == "pass" || command == "arm" || command == "node") {
         return error("story graph runner unavailable in VISE");
+    }
+    if (command == "guid") {
+        uint32_t node = 0;
+        if (!parse_number(word(line), node, 16) || !node || !word(line).empty())
+            return error("usage: guid NODE");
+        const auto* mission = vise::story::find(node);
+        std::vector<uint32_t> active_nodes;
+        std::vector<uint32_t> finished_nodes;
+        uint32_t active_total = 0;
+        uint32_t finished_total = 0;
+        const bool has_active = collect_story_nodes(
+            host, vise::story::flow_active_count_hash, vise::story::flow_active_node_hash,
+            50000u, active_nodes, active_total);
+        const bool has_finished = collect_story_nodes(
+            host, vise::story::flow_finished_count_hash, vise::story::flow_finished_node_hash,
+            50000u, finished_nodes, finished_total);
+        const bool is_active = has_active &&
+            std::find(active_nodes.begin(), active_nodes.end(), node) != active_nodes.end();
+        const bool is_finished = has_finished &&
+            std::find(finished_nodes.begin(), finished_nodes.end(), node) != finished_nodes.end();
+        output = "guid " + hex_id(node) +
+                 "  active " + (is_active ? "1" : "0") +
+                 "  finished " + (is_finished ? "1" : "0");
+        if (mission) {
+            if (mission->id && *mission->id)
+                output += std::string("  id ") + mission->id;
+            if (mission->title && *mission->title)
+                output += std::string("  title ") + mission->title;
+        }
+        return 1;
+    }
+    if (command == "finished") {
+        uint32_t limit = 300;
+        const auto argument = word(line);
+        if ((!argument.empty() && !parse_number(argument, limit, 10)) || !word(line).empty())
+            return error("usage: finished [COUNT]");
+        const auto snap = query_story_ctl(host, false);
+        if (!snap.available)
+            return error("story graph runner unavailable in VISE");
+        if (!snap.valid || !snap.runner || !snap.context)
+            return error("story graph runner not ready yet");
+        std::vector<uint32_t> nodes;
+        uint32_t total = 0;
+        if (!collect_story_nodes(host, vise::story::flow_finished_count_hash,
+                                 vise::story::flow_finished_node_hash, limit, nodes, total))
+            return error("story finished node list unavailable");
+        format_node_list(snap.runner, snap.context, nodes, output);
+        return 1;
     }
     if (command == "launch") {
         const auto script = word(line);
@@ -217,6 +348,38 @@ int ViceHookFlow::run(const vise_host_api_v1& host, const vise_vh_compat_service
     if ((!argument.empty() && (command != "active" || !parse_number(argument, limit, 10))) ||
         !word(line).empty())
         return error("usage: active [COUNT]");
+
+    if (command == "ctl") {
+        const auto snap = query_story_ctl(host, true);
+        if (snap.available) {
+            if (!snap.valid || !snap.controller)
+                return error("story controller not ready yet");
+            char buf[192]{};
+            std::snprintf(buf, sizeof(buf),
+                          "controller 0x%llX  busy %u  +57 %u  +58 %u  IsRunning %s  api 0x%llX",
+                          static_cast<unsigned long long>(snap.controller),
+                          snap.busy ? 1u : 0u,
+                          static_cast<unsigned>(snap.byte57),
+                          static_cast<unsigned>(snap.byte58),
+                          snap.running ? "true" : "false",
+                          static_cast<unsigned long long>(snap.api));
+            output = buf;
+            return 1;
+        }
+    } else if (command == "active") {
+        const auto snap = query_story_ctl(host, false);
+        if (snap.available) {
+            if (!snap.valid || !snap.runner || !snap.context)
+                return error("story graph runner not ready yet");
+            std::vector<uint32_t> nodes;
+            uint32_t total = 0;
+            if (!collect_story_nodes(host, vise::story::flow_active_count_hash,
+                                     vise::story::flow_active_node_hash, limit, nodes, total))
+                return error("story active node list unavailable");
+            format_node_list(snap.runner, snap.context, nodes, output);
+            return 1;
+        }
+    }
     std::vector<missions::ActiveMissionThread> threads;
     if (command != "active")
         output = story_status(host);
