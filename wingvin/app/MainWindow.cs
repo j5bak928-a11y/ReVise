@@ -877,6 +877,70 @@ namespace ReVISEApp
             }
         }
 
+        private ScrollViewer MakeSmoothScrollViewer()
+        {
+            ScrollViewer sv = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            double target = 0.0;
+            bool running = false;
+            long lastTicks = 0L;
+            EventHandler renderHandler = null;
+
+            renderHandler = delegate
+            {
+                long now = Stopwatch.GetTimestamp();
+                double dt = lastTicks > 0 ? (double)(now - lastTicks) / Stopwatch.Frequency : 0.016;
+                if (dt > 0.05) dt = 0.05;
+                lastTicks = now;
+
+                double current = sv.VerticalOffset;
+                double max = sv.ScrollableHeight;
+                if (target < 0.0) target = 0.0;
+                if (target > max) target = max;
+
+                double diff = target - current;
+                if (Math.Abs(diff) < 0.35)
+                {
+                    sv.ScrollToVerticalOffset(target);
+                    CompositionTarget.Rendering -= renderHandler;
+                    running = false;
+                    return;
+                }
+                double alpha = 1.0 - Math.Exp(-14.0 * dt);
+                sv.ScrollToVerticalOffset(current + diff * alpha);
+            };
+
+            sv.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs ev)
+            {
+                if (sv.ScrollableHeight <= 0) return;
+                ev.Handled = true;
+                if (!running)
+                {
+                    target = sv.VerticalOffset;
+                    lastTicks = Stopwatch.GetTimestamp();
+                    running = true;
+                    CompositionTarget.Rendering += renderHandler;
+                }
+                target -= ev.Delta * 0.9;
+                if (target < 0.0) target = 0.0;
+                if (target > sv.ScrollableHeight) target = sv.ScrollableHeight;
+            };
+
+            sv.Unloaded += delegate
+            {
+                if (running)
+                {
+                    CompositionTarget.Rendering -= renderHandler;
+                    running = false;
+                }
+            };
+
+            return sv;
+        }
+
         // ==================== VIEW 1: MY MODS ====================
         private UIElement BuildModsView()
         {
@@ -884,7 +948,6 @@ namespace ReVISEApp
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Banner (optional)
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Drop zone
-            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Overview stats
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Search + Filters
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // List
 
@@ -1008,38 +1071,8 @@ namespace ReVISEApp
             Grid.SetRow(dropHost, 2);
             g.Children.Add(dropHost);
 
-            // Compact overview summary strip
-            int activeCount = _mods.Count(m => m.Enabled);
-            int reviseCount = _mods.Count(m => m.Category != ModCategory.WingVInMod);
-            int wingvinCount = _mods.Count(m => m.Category == ModCategory.WingVInMod);
-            int attnCount = _mods.Count(m => m.Status != ModStatus.Ready);
-
-            Grid statsRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            for (int i = 0; i < 4; i++)
-                statsRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            UIElement s0 = MakeOverviewTile("Active", activeCount + " / " + _mods.Count, activeCount > 0 ? PillGreenFg : TextSecondary,
-                delegate { _filterMode = "active"; RenderActiveTab(false); });
-            UIElement s1 = MakeOverviewTile("ReVISE Mods", reviseCount + (reviseCount == 1 ? " mod" : " mods"), TextPrimary,
-                delegate { _filterMode = "all"; RenderActiveTab(false); });
-            UIElement s2 = MakeOverviewTile("WingVIn Mods", wingvinCount + (wingvinCount == 1 ? " mod" : " mods"), TextPrimary,
-                delegate { _filterMode = "all"; RenderActiveTab(false); });
-            UIElement s3 = MakeOverviewTile("Attention", attnCount == 0 ? "All clear" : (attnCount + (attnCount == 1 ? " issue" : " issues")),
-                attnCount == 0 ? PillGreenFg : PillAmberFg,
-                delegate { _filterMode = attnCount > 0 ? "attention" : "all"; RenderActiveTab(false); });
-
-            ((FrameworkElement)s0).Margin = new Thickness(0, 0, 8, 0);
-            ((FrameworkElement)s1).Margin = new Thickness(0, 0, 8, 0);
-            ((FrameworkElement)s2).Margin = new Thickness(0, 0, 8, 0);
-            Grid.SetColumn(s0, 0); statsRow.Children.Add(s0);
-            Grid.SetColumn(s1, 1); statsRow.Children.Add(s1);
-            Grid.SetColumn(s2, 2); statsRow.Children.Add(s2);
-            Grid.SetColumn(s3, 3); statsRow.Children.Add(s3);
-            Grid.SetRow(statsRow, 3);
-            g.Children.Add(statsRow);
-
             // Search + segmented filter tabs
-            Grid barRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            Grid barRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
             barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(280) });
             barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             barRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1060,6 +1093,9 @@ namespace ReVISEApp
             Grid.SetColumn(searchBox, 0);
             barRow.Children.Add(searchBox);
 
+            int activeCount = _mods.Count(m => m.Enabled);
+            int attnCount = _mods.Count(m => m.Status != ModStatus.Ready);
+
             Border segBorder = new Border { Background = BgCardSubtle, BorderBrush = BorderCard, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(3) };
             StackPanel seg = new StackPanel { Orientation = Orientation.Horizontal };
             seg.Children.Add(MakeFilterChip("all", "All", _mods.Count));
@@ -1069,49 +1105,21 @@ namespace ReVISEApp
             Grid.SetColumn(segBorder, 2);
             barRow.Children.Add(segBorder);
 
-            Grid.SetRow(barRow, 4);
+            Grid.SetRow(barRow, 3);
             g.Children.Add(barRow);
 
             // Mod cards list
-            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+            ScrollViewer sv = MakeSmoothScrollViewer();
             sv.ScrollChanged += delegate { _modsScrollOffset = sv.VerticalOffset; };
             _modsScroll = sv;
             StackPanel listPanel = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
             g.Tag = listPanel;
             RebuildModListPanel(listPanel);
             sv.Content = listPanel;
-            Grid.SetRow(sv, 5);
+            Grid.SetRow(sv, 4);
             g.Children.Add(sv);
 
             return g;
-        }
-
-        private UIElement MakeOverviewTile(string label, string value, SolidColorBrush valueBrush, Action onClick)
-        {
-            Border b = new Border();
-            b.Background = BgCardSubtle;
-            b.BorderBrush = BorderSubtle;
-            b.BorderThickness = new Thickness(1);
-            b.CornerRadius = new CornerRadius(8);
-            b.Padding = new Thickness(12, 8, 12, 8);
-            b.Cursor = Cursors.Hand;
-
-            Grid tg = new Grid();
-            tg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            tg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            TextBlock lbl = new TextBlock { Text = label, FontSize = 11.5, Foreground = TextMuted, VerticalAlignment = VerticalAlignment.Center };
-            TextBlock val = new TextBlock { Text = value, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = valueBrush, VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(lbl, 0);
-            Grid.SetColumn(val, 1);
-            tg.Children.Add(lbl);
-            tg.Children.Add(val);
-            b.Child = tg;
-
-            b.MouseEnter += delegate { b.Background = BgCard; b.BorderBrush = BorderCard; };
-            b.MouseLeave += delegate { b.Background = BgCardSubtle; b.BorderBrush = BorderSubtle; };
-            b.MouseLeftButtonUp += delegate { onClick(); };
-            return b;
         }
 
         private UIElement MakeFilterChip(string mode, string label, int count)
@@ -1166,42 +1174,10 @@ namespace ReVISEApp
                 return;
             }
 
-            // Grouped overview: Needs Attention -> ReVISE Mods -> WingVIn Mods (active first inside each group)
-            List<ModEntry> attn = shown.Where(m => m.Status != ModStatus.Ready)
-                .OrderByDescending(m => m.Enabled).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            List<ModEntry> reviseMods = shown.Where(m => m.Status == ModStatus.Ready && m.Category != ModCategory.WingVInMod)
-                .OrderByDescending(m => m.Enabled).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList();
-            List<ModEntry> wingvinMods = shown.Where(m => m.Status == ModStatus.Ready && m.Category == ModCategory.WingVInMod)
-                .OrderByDescending(m => m.Enabled).ThenBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToList();
-
-            bool firstSection = true;
-            if (attn.Count > 0)
+            foreach (ModEntry mod in shown)
             {
-                panel.Children.Add(MakeSectionHeader("NEEDS ATTENTION", attn.Count, PillAmberFg, firstSection));
-                firstSection = false;
-                foreach (ModEntry mod in attn) panel.Children.Add(MakeModCard(mod));
+                panel.Children.Add(MakeModCard(mod));
             }
-            if (reviseMods.Count > 0)
-            {
-                panel.Children.Add(MakeSectionHeader("REVISE MODS  •  PLUGINS, EARLY & SCRIPTS", reviseMods.Count, TextMuted, firstSection));
-                firstSection = false;
-                foreach (ModEntry mod in reviseMods) panel.Children.Add(MakeModCard(mod));
-            }
-            if (wingvinMods.Count > 0)
-            {
-                panel.Children.Add(MakeSectionHeader("WINGVIN MODS", wingvinMods.Count, TextMuted, firstSection));
-                foreach (ModEntry mod in wingvinMods) panel.Children.Add(MakeModCard(mod));
-            }
-        }
-
-        private UIElement MakeSectionHeader(string title, int count, SolidColorBrush brush, bool isFirst)
-        {
-            StackPanel sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, isFirst ? 2 : 12, 0, 7) };
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = brush, VerticalAlignment = VerticalAlignment.Center });
-            Border cPill = new Border { Background = BgCard, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(8, 0, 0, 0) };
-            cPill.Child = new TextBlock { Text = count.ToString(), FontSize = 10, Foreground = TextSecondary };
-            sp.Children.Add(cPill);
-            return sp;
         }
 
         private UIElement MakeEmptyState(string title, string sub)
@@ -1272,27 +1248,16 @@ namespace ReVISEApp
             Grid.SetColumn(iconBox, 0);
             g.Children.Add(iconBox);
 
-            // Title + type tag + clear subtitle
+            // Title & subtitle
             StackPanel info = new StackPanel { Margin = new Thickness(13, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
-            StackPanel nameRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            nameRow.Children.Add(new TextBlock { Text = mod.Name, FontSize = 13.5, FontWeight = FontWeights.Medium, Foreground = mod.Enabled ? TextPrimary : TextSecondary, VerticalAlignment = VerticalAlignment.Center });
+            StackPanel nameRow = new StackPanel { Orientation = Orientation.Horizontal };
+            nameRow.Children.Add(new TextBlock { Text = mod.Name, FontSize = 13.5, FontWeight = FontWeights.Medium, Foreground = mod.Enabled ? TextPrimary : TextSecondary });
             if (!string.IsNullOrEmpty(mod.Version))
             {
-                nameRow.Children.Add(new TextBlock { Text = "v" + mod.Version, FontSize = 11, Foreground = TextMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 1, 0, 0) });
+                nameRow.Children.Add(new TextBlock { Text = "  v" + mod.Version, FontSize = 11.5, Foreground = TextMuted, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(2, 0, 0, 1) });
             }
-            string typeTag = mod.Category == ModCategory.WingVInMod ? "WingVIn" : (mod.CategoryLabel != null ? mod.CategoryLabel.Split('•')[0].Trim() : "Mod");
-            Border tagPill = new Border { Background = BgCardSubtle, BorderBrush = BorderSubtle, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            tagPill.Child = new TextBlock { Text = typeTag, FontSize = 10, Foreground = TextMuted };
-            nameRow.Children.Add(tagPill);
             info.Children.Add(nameRow);
-
-            List<string> subParts = new List<string>();
-            if (!string.IsNullOrEmpty(mod.Description)) subParts.Add(mod.Description);
-            else if (!string.IsNullOrEmpty(mod.LastRunNote)) subParts.Add(mod.LastRunNote);
-            else if (mod.Status != ModStatus.Ready && !string.IsNullOrEmpty(mod.Reason)) subParts.Add(mod.Reason);
-            else subParts.Add(mod.Enabled ? "Active" : "Turned off");
-            if (mod.HasSettings) subParts.Add("Settings saved");
-            info.Children.Add(new TextBlock { Text = string.Join("  •  ", subParts), FontSize = 11.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
+            info.Children.Add(new TextBlock { Text = mod.CategoryLabel, FontSize = 11.5, Foreground = TextSecondary, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
             Grid.SetColumn(info, 1);
             g.Children.Add(info);
 
@@ -1359,8 +1324,8 @@ namespace ReVISEApp
         // ==================== VIEW 2: INSTALL & UPDATE ====================
         private UIElement BuildInstallView()
         {
-            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            StackPanel sp = new StackPanel();
+            ScrollViewer sv = MakeSmoothScrollViewer();
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
 
             sp.Children.Add(new TextBlock { Text = "Install & Update", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
             sp.Children.Add(new TextBlock { Text = "Choose your WingVIn folder, install or update ReVISE, and back up your saves", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 18) });
@@ -1440,8 +1405,8 @@ namespace ReVISEApp
         // ==================== VIEW 3: LAST RUN ====================
         private UIElement BuildLastRunView()
         {
-            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            StackPanel sp = new StackPanel();
+            ScrollViewer sv = MakeSmoothScrollViewer();
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
 
             Grid hdr = new Grid { Margin = new Thickness(0, 0, 0, 16) };
             hdr.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1505,8 +1470,8 @@ namespace ReVISEApp
         // ==================== VIEW 4: CRASH HELPER ====================
         private UIElement BuildCrashView()
         {
-            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            StackPanel sp = new StackPanel();
+            ScrollViewer sv = MakeSmoothScrollViewer();
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
 
             sp.Children.Add(new TextBlock { Text = "Crash Helper", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
             sp.Children.Add(new TextBlock { Text = "Checks WingVIn's newest crash file and ReVISE's log to spot the likely cause", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 18) });
@@ -1576,8 +1541,8 @@ namespace ReVISEApp
         // ==================== VIEW 5: BUG REPORT ====================
         private UIElement BuildBugReportView()
         {
-            ScrollViewer sv = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            StackPanel sp = new StackPanel();
+            ScrollViewer sv = MakeSmoothScrollViewer();
+            StackPanel sp = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
 
             sp.Children.Add(new TextBlock { Text = "Bug Report", FontSize = 22, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
             sp.Children.Add(new TextBlock { Text = "Packs your logs into one private ZIP and opens the GitHub bug form automatically", FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 18) });
