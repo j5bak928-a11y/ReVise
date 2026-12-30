@@ -128,4 +128,5 @@ int main() {
     for (int n : {-1, -2, -3}) { Cursor c; c.max_chunk = n; read_case(c, false); }
     { Cursor c; c.fail_close = true; read_case(c, false); }
     store_cases();
+    return 0; // ReVISE: main() is renamed, and only a real main() may leave this out
 }
