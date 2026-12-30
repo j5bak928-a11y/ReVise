@@ -172,6 +172,31 @@ try {
     [IO.File]::WriteAllBytes("$in\shvi\ShviMod.dll", $shviPe)
     $shviOut = Add "$in\shvi\LootGoblin.asi", "$in\shvi\ShviMod.dll"
     Check 'ScriptHook VI plugins (.asi and .dll) go to user-plugins as .asi' ((Test-Path -LiteralPath "$data\user-plugins\LootGoblin.asi") -and (Test-Path -LiteralPath "$data\user-plugins\ShviMod.asi") -and $shviOut -notmatch 'not support')
+    # Modmee layout: "Install Modmee.exe" + 9 editor .asi files + bundled VISE files; editor files go to user-plugins, VISE files skipped, clear note shown.
+    New-Item -ItemType Directory -Force -Path "$in\modmee\plugins" | Out-Null
+    Put "$in\modmee\Install Modmee.exe" 'installer-exe'
+    [IO.File]::WriteAllBytes("$in\modmee\vise_core.dll", $pe)
+    [IO.File]::WriteAllBytes("$in\modmee\ViceHook.dll", $pe)
+    [IO.File]::WriteAllBytes("$in\modmee\plugins\vise-menu.asi", $pe)
+    for ($i = 1; $i -le 9; $i++) {
+        [IO.File]::WriteAllBytes("$in\modmee\plugins\modmee-editor-$i.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    }
+    $mmOut = Add "$in\modmee"
+    $mmAll9 = (@(1..9 | Where-Object { Test-Path -LiteralPath "$data\user-plugins\modmee-editor-$_.asi" }).Count -eq 9)
+    $mmNoVise = (-not (Test-Path -LiteralPath "$data\user-plugins\vise-menu.asi")) -and (-not (Test-Path -LiteralPath "$data\early\vise_core.dll")) -and (-not (Test-Path -LiteralPath "$data\user-plugins\Install Modmee.exe"))
+    Check 'Modmee adds all 9 editor plugins, skips VISE files, and tells player Install Modmee.exe is not needed' ($mmAll9 -and $mmNoVise -and $mmOut -match [regex]::Escape("You don't need Install Modmee.exe, ReVISE already added the mod.") -and $mmOut -notmatch 'Not copied.*Install Modmee\.exe')
+    # "<mod> Setup.exe" next to an added plugin gets the same clear note.
+    New-Item -ItemType Directory -Force -Path "$in\namedsetup" | Out-Null
+    Put "$in\namedsetup\CoolMod Setup.exe" 'setup-exe'
+    [IO.File]::WriteAllBytes("$in\namedsetup\CoolMod.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0")))
+    $nsOut = Add "$in\namedsetup"
+    Check 'named Setup.exe next to added plugin says it is not needed' ((Test-Path -LiteralPath "$data\user-plugins\CoolMod.asi") -and -not (Test-Path -LiteralPath "$data\user-plugins\CoolMod Setup.exe") -and $nsOut -match [regex]::Escape("You don't need CoolMod Setup.exe, ReVISE already added the mod."))
+    # Named installer when NO mod files were added must NOT say "ReVISE already added the mod".
+    New-Item -ItemType Directory -Force -Path "$in\instonly" | Out-Null
+    Put "$in\instonly\Install OnlyMod.exe" 'only-exe'
+    Put "$in\instonly\payload.bin" 'bin'
+    $ioOut = Add "$in\instonly"
+    Check 'named installer with no added mod files does not claim mod was added' ($ioOut -match 'has its own installer' -and $ioOut -notmatch 'already added the mod')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

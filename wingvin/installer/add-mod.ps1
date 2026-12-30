@@ -17,7 +17,8 @@ $loaders = 'version', 'dinput8', 'dxgi', 'winmm', 'xinput1_4', 'xinput1_3', 'd3d
 # Folders that other loaders use, and so do ZIPs of mods for them.
 $known = 'plugins', 'scripts', 'mods', 'packages', 'early', 'user-plugins', 'user-scripts'
 $papers = '^(readme|licen[cs]e|changelog|changes|credits|notice)([._ -].*)?$'
-$modInstallers = '^(setup|install|installer|uninstall|uninstaller)\.(bat|cmd|ps1|vbs|exe|msi)$'
+$modInstallers = '^(?:(?:setup|install|installer|uninstall|uninstaller)|(?:setup|install|uninstall)[._ -].+|.+[._ -](?:setup|install|installer|uninstall|uninstaller))\.(bat|cmd|ps1|vbs|exe|msi)$'
+$modUninstallers = '^(?:uninstall|uninstaller|uninstall[._ -].+|.+[._ -](?:uninstall|uninstaller))\.(bat|cmd|ps1|vbs|exe|msi)$'
 $installerFolders = 'setup', 'installer', 'uninstaller'
 # What the player may have changed: an update leaves it alone.
 $settings = '.ini', '.cfg', '.json', '.toml', '.state', '.sqlite3'
@@ -384,9 +385,12 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         if ($target -and $targets -notcontains $target) { $targets += $target }
     }
     $scripts = @($files | Where-Object { $_.Extension -in '.luau', '.lua' })
-    # A folder that comes with its own installer (and no standalone mod at the top): never copy parts of its installer.
+    # A folder that comes with its own installer (and no standalone mod at the top):
+    # if it also has an installer subfolder (like setup/), never copy anything from it.
+    # Otherwise try subfolders first; if mod files were really added, tell the player they don't need the installer.
     $rootInstallers = @($files | Where-Object { $_.Name -match $modInstallers })
-    if (-not $libraries -and -not $scripts -and $rootInstallers) {
+    $hasInstallerSub = @($folders | Where-Object { $installerFolders -contains $_.Name }).Count -gt 0
+    if (-not $libraries -and -not $scripts -and $rootInstallers -and $hasInstallerSub) {
         Mark-SkippedTree $work $path
         $vh = Join-Path $mods 'vise\windows\ViceHook.dll'
         $work.Notes.Add("$($rootInstallers[0].Name): this mod has its own installer, so ReVISE did not copy its files. Run the mod's installer yourself; if it asks for VISE or ViceHook.dll, point it to $vh")
@@ -404,11 +408,15 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
             elseif ($sub.Name -eq 'scripts' -and -not (Test-HasOwnMods $sub.FullName)) { $pluginSubfolders += $sub }
             else { $otherKnown += $sub }
         }
+        $notedInst = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
         foreach ($target in $targets) {
             foreach ($file in $rest) {
                 if ($file.Name -match $modInstallers) {
                     [void]$work.Skipped.Add($file.FullName)
-                    $work.Notes.Add("$($file.Name): mod installer file, not copied.")
+                    if ($notedInst.Add($file.FullName)) {
+                        if ($file.Name -match $modUninstallers) { $work.Notes.Add("$($file.Name): mod installer file, not copied.") }
+                        else { $work.Notes.Add("You don't need $($file.Name), ReVISE already added the mod.") }
+                    }
                     continue
                 }
                 $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $target $file.Name })
@@ -418,13 +426,20 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         foreach ($sub in $otherKnown) { Add-Folder $work $sub.FullName $mods $data }
     }
     if ($scripts) {
+        $beforeScripts = $work.Files.Count
         foreach ($file in $scripts) {
             if ($file.Extension -eq '.lua') { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): a Lua script for another loader; ReVISE runs .luau."); continue }
             $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" }); $work.Mods.Add("$($file.Name)  (script)")
         }
         if (-not $targets) {
+            $addedScript = $work.Files.Count -gt $beforeScripts
             foreach ($file in $files | Where-Object { $_.Extension -notin '.asi', '.dll', '.luau', '.lua' -and $_.Name -notmatch $papers }) {
-                if ($file.Name -match $modInstallers) { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): mod installer file, not copied."); continue }
+                if ($file.Name -match $modInstallers) {
+                    [void]$work.Skipped.Add($file.FullName)
+                    if ($addedScript -and $file.Name -notmatch $modUninstallers) { $work.Notes.Add("You don't need $($file.Name), ReVISE already added the mod.") }
+                    else { $work.Notes.Add("$($file.Name): mod installer file, not copied.") }
+                    continue
+                }
                 $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" })
             }
             foreach ($sub in $folders) {
@@ -458,6 +473,19 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         foreach ($sub in $scriptsSubs) {
             if ($addedPlugin) { Add-Tree $work $sub.FullName "$data\user-plugins\$($sub.Name)" }
             else { Add-Folder $work $sub.FullName $mods $data }
+        }
+    }
+    if ($rootInstallers) {
+        if ($work.Files.Count -gt $beforeFiles) {
+            foreach ($inst in $rootInstallers) {
+                [void]$work.Skipped.Add($inst.FullName)
+                if ($inst.Name -match $modUninstallers) { $work.Notes.Add("$($inst.Name): mod installer file, not copied.") }
+                else { $work.Notes.Add("You don't need $($inst.Name), ReVISE already added the mod.") }
+            }
+        } else {
+            Mark-SkippedTree $work $path
+            $vh = Join-Path $mods 'vise\windows\ViceHook.dll'
+            $work.Notes.Add("$($rootInstallers[0].Name): this mod has its own installer, so ReVISE did not copy its files. Run the mod's installer yourself; if it asks for VISE or ViceHook.dll, point it to $vh")
         }
     }
 }
