@@ -8101,6 +8101,9 @@ void pengvin_vise_shutdown() noexcept
     // Remove early plugin hooks before unloading native plugin DSOs so no live hook can
     // still point into a plugin being unloaded.
     g_early_hooks.clear_and_remove_all();
+    // Run ViceHook unload handlers and detach its bridge BEFORE FreeLibrary unloads the
+    // native .asi plugins; otherwise unload callbacks fault on already-unmapped plugin code.
+    vise::port::vicehook::shutdown();
     // Loaded last, so unloaded first (unload_all goes in reverse load order on Windows too).
     unload_native_plugins();
     if (g_v110_subsystems_active.exchange(false, std::memory_order_acq_rel)) {
@@ -8153,7 +8156,6 @@ void pengvin_vise_shutdown() noexcept
     vise::luau::set_host_key_fn(nullptr);
     vise::luau::set_host_pad_fn(nullptr);
     vise::luau::clear_vk_overrides();
-    vise::port::vicehook::shutdown(); // its plugins, then the bridge, as core_dll.cpp unwinds them
     {
         std::scoped_lock lock(g_children_mutex);
         for (auto& c : g_children) {
