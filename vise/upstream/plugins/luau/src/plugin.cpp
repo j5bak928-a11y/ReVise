@@ -11485,6 +11485,9 @@ int Script::require_module(lua_State* vm)
     std::string file_key;
     std::string chunk_name;
     const bool package_module = name_view.starts_with("@/");
+    // What the polls watch the module as. A plain name that is a file of the package is a package module too: as a
+    // shared one it would be looked for in scripts/lib, never be there, and reload the package for ever.
+    std::string watched_key = module_key;
     try {
         const char* error = nullptr;
         if (package_module) {
@@ -11512,12 +11515,16 @@ int Script::require_module(lua_State* vm)
             // installed flat in scripts/ or inside packages/<id>/ (#646).
             std::optional<std::filesystem::path> pkg_fallback_path;
             if (self.package_) {
+                std::string_view local_name = name_view;
                 pkg_fallback_path =
-                    vise::luau::resolve_package_module_path(self.package_->root, name_view);
+                    vise::luau::resolve_package_module_path(self.package_->root, local_name);
                 if (!pkg_fallback_path && name_view.starts_with("lib/")) {
-                    pkg_fallback_path = vise::luau::resolve_package_module_path(
-                        self.package_->root, name_view.substr(4u));
+                    local_name = name_view.substr(4u);
+                    pkg_fallback_path =
+                        vise::luau::resolve_package_module_path(self.package_->root, local_name);
                 }
+                if (pkg_fallback_path)
+                    watched_key = "@/" + std::string(local_name);
             }
             if (pkg_fallback_path) {
                 std::error_code canonical_ec;
@@ -11541,19 +11548,20 @@ int Script::require_module(lua_State* vm)
         // Package-local names are validated without the two-byte `@/` prefix,
         // and they get their own budget so local imports cannot crowd out the
         // shared modules the package poll watches.
-        const std::size_t local_name_len = package_module ? name_len - 2u : name_len;
+        const bool watched_in_package = std::string_view(watched_key).starts_with("@/");
+        const std::size_t local_name_len = watched_in_package ? watched_key.size() - 2u : watched_key.size();
         if (local_name_len <= vise::luau::max_module_name_bytes) {
             const auto same_kind = std::count_if(
                 self.dependencies.begin(), self.dependencies.end(),
-                [package_module](const auto& dependency) {
+                [watched_in_package](const auto& dependency) {
                     return std::string_view(dependency.first).starts_with("@/") ==
-                           package_module;
+                           watched_in_package;
                 });
             if (static_cast<std::size_t>(same_kind) < max_watched_modules_per_script) {
                 ModuleVersion version;
                 if (!error)
                     version = hash_module_source(source);
-                self.dependencies.try_emplace(module_key, version);
+                self.dependencies.try_emplace(watched_key, version);
             }
         }
         if (error)
