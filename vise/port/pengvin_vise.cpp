@@ -5913,7 +5913,7 @@ struct PengvinViseSettingsState {
                      "Automatically advances past the startup title screen into gameplay, even when the game is in the background. Restart required.",
                      cached.auto_skip_intro, false, row_auto_skip_intro) &&
             add_bool(sec_qol, "Update Reminder",
-                     "Checks GitHub once per session and displays a subtle watermark when a newer VISE release is available.",
+                     "Checks GitHub once per session and displays a subtle watermark when a newer ReVISE release is available.",
                      cached.update_reminder, true, row_update_reminder) &&
             add_bool(sec_compat, "Story Save Blobs",
                      "Stores plugin and script state inside story save files. Restart required.",
@@ -6891,7 +6891,7 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
     log_startup_header(cfg_result, g_core_config_path, host);
     // core_dll.cpp's worker_main starts the opt-in QoL worker here (hide_cursor, auto_skip_intro).
     vise::port::qol_start(g_core_config, log_unfiltered);
-    // Then its UpdateCheckSession: the one release check behind the "Outdated VISE" watermark.
+    // Then its UpdateCheckSession: the one release check behind the "Outdated ReVISE" watermark.
     {
         const pengvin_host_api_t* const http_host = PENGVIN_VISE_HOST_WITH(http);
         vise::port::update_reminder::start(http_host ? &http_host->http : nullptr, g_core_config.update_reminder,

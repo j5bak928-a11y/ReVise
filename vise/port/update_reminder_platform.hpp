@@ -17,9 +17,9 @@
 
 namespace vise::port::update_reminder {
 
-// core_dll.cpp's WinHttpConnect(L"api.github.com", 443) + WinHttpOpenRequest(L"GET",
-// L"/repos/letilav0/VISE/releases/latest", WINHTTP_FLAG_SECURE).
-inline constexpr std::string_view kReleaseUrl{"https://api.github.com/repos/letilav0/VISE/releases/latest"};
+// Upstream asks for letilav0/VISE's latest release. ReVISE has its own version (mod.toml), so it asks for its own.
+inline constexpr std::string_view kReleaseUrl{"https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest"};
+inline constexpr std::string_view kWatermarkTitle{"Outdated ReVISE"};
 
 // core_dll.cpp's WinHttpSetTimeouts(session, 4000, 4000, 4000, 4000): resolve, connect, send, receive.
 inline constexpr uint32_t kResolveTimeoutMs = 4000u;

@@ -1,7 +1,7 @@
 // VISE's update reminder on PengVIn (see update_reminder_platform.hpp).
 //
 // Upstream's WinHTTP request becomes one http.get:
-//   - URL and headers: the WinHttpOpen agent ("VISE/<version>") as User-Agent and the one added
+//   - URL and headers: ReVISE's own releases, and the WinHttpOpen agent (here "ReVISE/<version>") as User-Agent and the one added
 //     header, Accept: application/vnd.github+json. WinHTTP sends no Accept of its own with
 //     WINHTTP_DEFAULT_ACCEPT_TYPES; PengVIn adds Host as WinHTTP does.
 //   - Timeouts: WinHttpSetTimeouts gives resolve, connect, send and receive 4 s each. PengVIn has a
@@ -30,7 +30,7 @@ ReleaseRequest build_release_request(std::string_view version)
 {
     ReleaseRequest request{};
     request.url.assign(kReleaseUrl);
-    request.headers = "User-Agent: VISE/";
+    request.headers = "User-Agent: ReVISE/";
     request.headers.append(version.substr(0u, 64u));
     request.headers.append("\r\nAccept: application/vnd.github+json\r\n");
     request.connect_timeout_ms = kResolveTimeoutMs + kConnectTimeoutMs;
@@ -153,6 +153,10 @@ private:
                 handle_release_answer(state, vise::core::kEmbeddedReleaseVersion,
                                       self->stop_.load(std::memory_order_acquire), answer->error, answer->status,
                                       body);
+            if (outcome == AnswerOutcome::failed && self->log_ != nullptr)
+                self->log_(VISE_LOG_INFO, "update reminder: no answer from GitHub (error " +
+                                              std::to_string(answer->error) + ", status " +
+                                              std::to_string(answer->status) + ")");
             if (outcome == AnswerOutcome::applied && !self->stop_.load(std::memory_order_acquire) &&
                 state.outdated()) {
                 const std::string latest = state.latest_version();
@@ -284,7 +288,7 @@ void draw_watermark(const vise::core::UpdateReminderState& state, const vise_dra
         if (draw.size < offsetof(vise_draw_api_v1, measure_text_px) + sizeof(void*) || draw.draw_text_px == nullptr ||
             draw.measure_text_px == nullptr)
             return;
-        const std::string_view title = vise::core::kOutdatedWatermarkTitle;
+        const std::string_view title = kWatermarkTitle;
         const vise_str_view_t title_sv{title.data(), title.size()};
         const vise_str_view_t line_sv{update_line.data(), update_line.size()};
         float title_w = 0.0f;

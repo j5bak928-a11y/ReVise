@@ -100,14 +100,14 @@ int32_t call_native(int arg_count, int32_t enabled)
     return ctx.return_i32(0);
 }
 
-const std::string kExpectedHeaders = std::string("User-Agent: VISE/") + std::string(vise::core::kEmbeddedReleaseVersion) +
+const std::string kExpectedHeaders = std::string("User-Agent: ReVISE/") + std::string(vise::core::kEmbeddedReleaseVersion) +
                                      "\r\nAccept: application/vnd.github+json\r\n";
 
 std::string request_matches_upstream()
 {
     const ur::ReleaseRequest r = ur::build_release_request("0.9.7");
-    CHECK(r.url == "https://api.github.com/repos/letilav0/VISE/releases/latest");
-    CHECK(r.headers == "User-Agent: VISE/0.9.7\r\nAccept: application/vnd.github+json\r\n");
+    CHECK(r.url == "https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest");
+    CHECK(r.headers == "User-Agent: ReVISE/0.9.7\r\nAccept: application/vnd.github+json\r\n");
     CHECK(r.connect_timeout_ms == 8000u);
     CHECK(r.timeout_ms == 16000u);
     CHECK(r.timeout_ms <= PENGVIN_HTTP_MOST_TIMEOUT_MS);
@@ -119,7 +119,7 @@ std::string request_version_cut_at_64()
 {
     const std::string version(80u, '1');
     const ur::ReleaseRequest r = ur::build_release_request(version);
-    CHECK(r.headers == "User-Agent: VISE/" + std::string(64u, '1') + "\r\nAccept: application/vnd.github+json\r\n");
+    CHECK(r.headers == "User-Agent: ReVISE/" + std::string(64u, '1') + "\r\nAccept: application/vnd.github+json\r\n");
     return {};
 }
 
@@ -399,10 +399,10 @@ std::string watermark_draws_two_grey_lines()
     CHECK(fake.calls.size() == 2u);
     const DrawCall& title = fake.calls[0];
     const DrawCall& line = fake.calls[1];
-    CHECK(title.text == "Outdated VISE");
+    CHECK(title.text == "Outdated ReVISE");
     CHECK(line.text == "Update to: 99.1.0");
-    // 104 and 136 px wide: the window is 136 x 34 at (1120, 662), the title right-aligned to it.
-    CHECK(title.x == 1152.0f && title.y == 662.0f);
+    // 120 and 136 px wide: the window is 136 x 34 at (1120, 662), the title right-aligned to it.
+    CHECK(title.x == 1136.0f && title.y == 662.0f);
     CHECK(line.x == 1120.0f && line.y == 680.0f);
     for (const DrawCall* c : {&title, &line}) {
         CHECK(c->size == 16.0f);

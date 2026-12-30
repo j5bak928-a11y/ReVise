@@ -1,0 +1,88 @@
+# Gets the newest ReVISE from its GitHub releases and installs it. Started by "Update ReVISE.bat". It needs no administrator,
+# asks before it downloads, checks the ZIP against GitHub's checksum, and keeps the version it replaces.
+#   -Folder <WingVIn folder> -Quiet   update there without questions
+#   -Api <address>                    another place to ask, for tests
+param([string]$Folder, [switch]$Quiet, [string]$Api = 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest')
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression.FileSystem
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+$source = $PSScriptRoot
+$title = 'Update ReVISE'
+. (Join-Path $PSScriptRoot 'wingvin.ps1')
+
+function Get-Version([string]$vise) {
+    $file = Join-Path $vise 'mod.toml'
+    if (Test-Path -LiteralPath $file) { return [regex]::Match([IO.File]::ReadAllText($file), '(?m)^version = "(\d+\.\d+\.\d+)').Groups[1].Value }
+}
+
+function Copy-Tree([string]$from, [string]$to, [string[]]$names) {
+    foreach ($name in $names) {
+        $file = Join-Path $from $name
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        New-Item -ItemType Directory -Force -Path (Split-Path (Join-Path $to $name)) | Out-Null
+        Copy-Item -LiteralPath $file -Destination (Join-Path $to $name) -Force
+    }
+}
+
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('revise-update-' + [guid]::NewGuid().ToString('N'))
+$kept = $null
+try {
+    if (-not $Folder) {
+        if ($Quiet) { throw 'Use -Folder with -Quiet.' }
+        Write-Host 'Looking for WingVIn...'
+        # The first one that has ReVISE.
+        $Folder = @(Find-WingVIn | Where-Object { Get-Version (Join-Path $_ 'mods\vise') })[0]
+        if (-not $Folder) { $Folder = Select-Folder }
+        if (-not $Folder) { exit 2 }
+    }
+    if (-not (Test-WingVIn $Folder)) { throw "There is no WingVIn.exe in $Folder" }
+    $Folder = (Get-Item -LiteralPath $Folder).FullName
+    $vise = Join-Path $Folder 'mods\vise'
+    $old = Get-Version $vise
+    if (-not $old) { throw "ReVISE is not installed in $Folder. Use `"Install ReVISE.bat`" first." }
+
+    Write-Host 'Asking GitHub for the newest ReVISE...'
+    $release = Invoke-RestMethod -Uri $Api -UserAgent "ReVISE/$old" -TimeoutSec 20
+    $new = [regex]::Match([string]$release.tag_name, '^v(\d+\.\d+\.\d+)$').Groups[1].Value
+    if (-not $new) { throw 'GitHub gave no version that this updater knows.' }
+    if ([version]$new -le [version]$old) { [void](Show-Text "You have the newest ReVISE: $old`n`n$Folder"); exit 0 }
+    $asset = @($release.assets | Where-Object { $_.name -eq "ReVISE-$new.zip" })[0]
+    $sum = [regex]::Match([string]$asset.digest, '^sha256:([0-9a-fA-F]{64})$').Groups[1].Value
+    if (-not $asset -or -not $sum) { throw "ReVISE $new has no ZIP with a checksum yet. Try again later." }
+    $size = '{0:0.0} MB' -f ($asset.size / 1MB)
+    if (-not $Quiet -and (Show-Text "ReVISE $new is out. You have $old.`n`n$Folder`n`nDownload it from GitHub ($size) and install it? Your mods, scripts and saves stay." 'YesNo' 'Question') -ne 'Yes') { exit 2 }
+    while (@(Get-RunningFolder) -contains $Folder) {
+        if ($Quiet) { throw 'WingVIn is open. Close it first.' }
+        if ((Show-Text 'WingVIn is open. Save your game, close WingVIn, then press Retry.' 'RetryCancel' 'Warning') -ne 'Retry') { exit 2 }
+    }
+
+    Write-Host "Downloading ReVISE $new..."
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    $zip = Join-Path $temp 'ReVISE.zip'
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UserAgent "ReVISE/$old" -UseBasicParsing -TimeoutSec 600
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sum) { throw 'The download is damaged. Nothing was changed; try again.' }
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$temp\new")
+    $from = "$temp\new\vise"
+    if ((Get-Version $from) -ne $new -or -not (Test-Path -LiteralPath "$from\vise.dll") -or -not (Test-Path -LiteralPath "$from\install.ps1")) { throw 'The ZIP is not a whole ReVISE. Nothing was changed.' }
+
+    # Only ReVISE's own files: what players or mods put in mods\vise is not touched.
+    $names = Get-ChildItem -LiteralPath $from -File -Recurse | ForEach-Object { $_.FullName.Substring((Get-Item -LiteralPath $from).FullName.Length + 1) }
+    $kept = Join-Path $Folder "mods\.pengvin\data\vise\before-update\$old"
+    Copy-Tree $vise $kept $names
+    if ((Get-FileHash -LiteralPath "$kept\vise.dll").Hash -ne (Get-FileHash -LiteralPath "$vise\vise.dll").Hash) { throw 'The old version could not be kept. Nothing was changed.' }
+
+    Write-Host 'Installing...'
+    $said = & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -STA -File "$from\install.ps1" -Folder $Folder -Quiet
+    if ($LASTEXITCODE -ne 0 -or (Get-Version $vise) -ne $new) {
+        Copy-Tree $kept $vise $names
+        throw "ReVISE $old was put back. $said"
+    }
+    [void](Show-Text "ReVISE $new is installed.`n`nYour old version $old is kept here:`n$kept")
+    exit 0
+} catch {
+    [void](Show-Text "ReVISE was not updated.`n`n$($_.Exception.Message)" 'OK' 'Error')
+    exit 1
+} finally {
+    if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
+}
