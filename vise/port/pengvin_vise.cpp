@@ -80,6 +80,9 @@
 #endif
 #include "overlay_ui.hpp"
 #include "host_faults.hpp"
+#ifdef _WIN32
+#include <wingvin_near.h>
+#endif
 #include "pengvin_host.hpp"
 #include "plugin_imgui_host.hpp"
 #include "plugin_menu_registry.hpp"
@@ -7463,6 +7466,11 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
             log_msg(VISE_LOG_WARN, "native tracer could not be created");
         }
     }
+#ifdef _WIN32
+    // Leave a small cushion of free 64 KiB holes within 2 GiB of the title so WingVIn's own
+    // post-mod hooks (such as pengvin_runtime::phone) never starve after ReVISE initializes.
+    (void)wingvin_near_leave_for_host(16u);
+#endif
     return true;
 }
 

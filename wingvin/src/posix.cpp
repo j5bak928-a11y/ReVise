@@ -383,17 +383,20 @@ void keep_down(std::vector<void*>& list, uintptr_t at, uintptr_t lowest, size_t 
 size_t wingvin_near_keep(uintptr_t base, size_t size, size_t pieces) noexcept
 {
     constexpr uintptr_t reach = uintptr_t{1} << 31, margin = 1u << 20;
-    constexpr size_t below = 192u, above = 64u;
+    constexpr size_t below = 192u, above = 64u, host_first = 128u;
     try {
         std::lock_guard lock(g_near_mutex);
-        if (!g_near.empty())
-            return g_near.size();
+        if (!g_near.empty() || !g_near_below.empty() || !g_near_above.empty())
+            return g_near.size() + g_near_below.size() + g_near_above.size();
         const uintptr_t lowest = base + size > reach ? base + size - reach + margin : margin;
+        const size_t first = pieces < host_first ? pieces : host_first;
+        // Reserve a baseline for VISE/host hooks first so heavy early-mod setups cannot starve them.
+        keep_down(g_near, base + reach - margin, lowest, first);
         keep_down(g_near_below, base, lowest, below);
-        // From the far end down: the title and Windows fill the space from below.
-        keep_down(g_near, base + reach - margin, lowest, pieces);
         keep_down(g_near_above, base + reach - margin, base + size, above);
-        return g_near.size();
+        if (pieces > g_near.size())
+            keep_down(g_near, base + reach - margin, lowest, pieces);
+        return g_near.size() + g_near_below.size() + g_near_above.size();
     } catch (...) {
         return 0u;
     }
@@ -444,14 +447,37 @@ bool wingvin_region(uintptr_t at, wingvin_region_t& out) noexcept
     return true;
 }
 
+namespace {
+bool take_near_locked() noexcept
+{
+    for (auto* const list : {&g_near, &g_near_below, &g_near_above}) {
+        if (!list->empty()) {
+            VirtualFree(list->back(), 0, MEM_RELEASE);
+            list->pop_back();
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 bool wingvin_near_give() noexcept
 {
     std::lock_guard lock(g_near_mutex);
-    if (g_near.empty())
-        return false;
-    for (int i = 0; i < 2 && !g_near.empty(); ++i) {
-        VirtualFree(g_near.back(), 0, MEM_RELEASE);
-        g_near.pop_back();
-    }
-    return true;
+    size_t freed = 0u;
+    for (int i = 0; i < 2 && take_near_locked(); ++i)
+        ++freed;
+    return freed > 0u;
+}
+
+size_t wingvin_near_leave_for_host(size_t pieces) noexcept
+{
+    std::lock_guard lock(g_near_mutex);
+    const size_t total = g_near.size() + g_near_below.size() + g_near_above.size();
+    const size_t limit = total <= 1u ? total : total / 2u;
+    const size_t target = pieces < limit ? pieces : limit;
+    size_t freed = 0u;
+    while (freed < target && take_near_locked())
+        ++freed;
+    return freed;
 }

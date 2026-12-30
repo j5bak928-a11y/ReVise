@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 #include <sys/mman.h>
+#include <wingvin_near.h>
 
 #include <cstring>
 #include <string>
@@ -89,9 +90,27 @@ const char* the_posix_layer()
     CHECK(dlclose(k) == 0);
     return nullptr;
 }
+
+const char* near_memory_falls_back_across_pools()
+{
+    const size_t kept = wingvin_near_keep(uintptr_t{0x140000000}, size_t{0x0B200000}, 4u);
+    CHECK(kept > 4u);
+    const size_t left = wingvin_near_leave_for_host(6u);
+    CHECK(left > 0u && left <= 6u);
+    size_t gives = 0u;
+    while (wingvin_near_give())
+        ++gives;
+    // Must give back more than the initial 4 pieces in g_near (falling back to g_near_below/g_near_above).
+    CHECK(gives * 2u >= kept - left);
+    CHECK(!wingvin_near_give());
+    return nullptr;
+}
 } // namespace
 
 extern "C" const char* vise_windows_guards_test(int which)
 {
-    return which == 0 ? faults_are_caught() : which == 1 ? fibers_wait_and_keep_their_guards() : the_posix_layer();
+    if (which == 0) return faults_are_caught();
+    if (which == 1) return fibers_wait_and_keep_their_guards();
+    if (which == 2) return the_posix_layer();
+    return near_memory_falls_back_across_pools();
 }

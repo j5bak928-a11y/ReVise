@@ -29,3 +29,8 @@ fn fibers_wait_and_keep_their_guards() {
 fn the_posix_layer() {
     run(2);
 }
+
+#[test]
+fn near_memory_falls_back_across_pools() {
+    run(3);
+}
