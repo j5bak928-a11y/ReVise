@@ -297,8 +297,19 @@ namespace ReVISEApp
             _wingvinFolder = preferred;
             RefreshAll();
 
-            // Background update check on open (never blocks UI; shows changelog modal if newer)
-            TriggerUpdateCheck(true, false);
+            // If we just finished a self-update, show the Update Complete changelog modal right away!
+            string updatedFrom;
+            ReleaseInfo justInstalled = AppCore.ConsumeUpdateCompleteMarker(out updatedFrom);
+            if (justInstalled != null)
+            {
+                SetBanner("ReVISE v" + justInstalled.Version + " installed!", false);
+                ShowUpdateCompleteModal(justInstalled, updatedFrom);
+            }
+            else
+            {
+                // Background update check on open (never blocks UI; shows changelog modal if newer)
+                TriggerUpdateCheck(true, false);
+            }
 
             // Lightweight 3-second poll for WingVIn running state
             _pollTimer = new DispatcherTimer();
@@ -1385,37 +1396,22 @@ namespace ReVISEApp
             StackPanel vBody = (StackPanel)verCard.Child;
             vBody.Children.Add(new TextBlock { Text = "Installed in WingVIn: " + (_status.InstalledReVISEVersion ?? "Not installed"), FontSize = 13, Foreground = TextPrimary, Margin = new Thickness(0, 4, 0, 2) });
             vBody.Children.Add(new TextBlock { Text = "Bundled with this app: " + (_status.BundledReVISEVersion ?? "Not found beside ReVISE.exe"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 2) });
-            vBody.Children.Add(new TextBlock { Text = "Latest on GitHub: " + (_latestGitHubVersion ?? "Click Check GitHub"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 2) });
-            if (!string.IsNullOrEmpty(_latestRcVersion))
-            {
-                vBody.Children.Add(new TextBlock { Text = "Latest RC / beta: v" + _latestRcVersion, FontSize = 12.5, Foreground = PillAmberFg, Margin = new Thickness(0, 0, 0, 12) });
-            }
-            else
-            {
-                vBody.Children.Add(new TextBlock { Text = "", Height = 10 });
-            }
+            vBody.Children.Add(new TextBlock { Text = "Latest on GitHub (stable): " + (_latestGitHubVersion ?? "Click Update from GitHub"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 12) });
 
             WrapPanel btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
             bool installed = !string.IsNullOrEmpty(_status.InstalledReVISEVersion);
             bool bundledNewer = AppCore.IsVersionNewer(_status.BundledReVISEVersion, _status.InstalledReVISEVersion);
-            bool installIsPrimary = !installed || bundledNewer;
 
-            string installLabel = !installed ? "Install ReVISE" : (bundledNewer ? ("Install Bundled v" + _status.BundledReVISEVersion) : "Reinstall Bundled ReVISE");
-            Button installBtn = installIsPrimary ? MakePrimaryButton(installLabel, OnInstallReVISE) : MakeSecondaryButton(installLabel, OnInstallReVISE);
+            string installLabel = !installed ? "Install ReVISE" : (bundledNewer ? ("Install v" + _status.BundledReVISEVersion + " (this folder)") : "Reinstall ReVISE");
+            Button installBtn = !installed ? MakePrimaryButton(installLabel, OnInstallReVISE) : MakeSecondaryButton(installLabel, OnInstallReVISE);
             installBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_bundledViseDir);
             installBtn.Margin = new Thickness(0, 0, 8, 6);
 
             bool githubNewer = installed && AppCore.IsVersionNewer(_latestGitHubVersion, _status.InstalledReVISEVersion);
             string updateLabel = githubNewer ? ("Update to v" + _latestGitHubVersion) : "Update from GitHub";
-            Button updateBtn = installIsPrimary ? MakeSecondaryButton(updateLabel, OnUpdateReVISE) : MakePrimaryButton(updateLabel, OnUpdateReVISE);
+            Button updateBtn = installed ? MakePrimaryButton(updateLabel, OnUpdateReVISE) : MakeSecondaryButton(updateLabel, OnUpdateReVISE);
             updateBtn.IsEnabled = _status.Found && !_status.Running && installed && !_busy;
             updateBtn.Margin = new Thickness(0, 0, 8, 6);
-
-            bool rcNewer = installed && AppCore.IsVersionNewer(_latestRcVersion, _status.InstalledReVISEVersion);
-            string rcLabel = rcNewer ? ("Update to RC v" + _latestRcVersion) : "Check RC Updates";
-            Button rcBtn = MakeSecondaryButton(rcLabel, OnCheckRcUpdate);
-            rcBtn.IsEnabled = _status.Found && !_status.Running && installed && !_busy;
-            rcBtn.Margin = new Thickness(0, 0, 8, 6);
 
             Button backupBtn = MakeSecondaryButton("Backup Saves", OnBackupSaves);
             backupBtn.IsEnabled = _status.Found;
@@ -1423,7 +1419,7 @@ namespace ReVISEApp
 
             Button shortcutBtn = MakeSecondaryButton("Create Desktop Shortcut", OnCreateDesktopShortcut);
             shortcutBtn.Margin = new Thickness(0, 0, 0, 6);
-            if (installIsPrimary)
+            if (!installed)
             {
                 btnRow.Children.Add(installBtn);
                 btnRow.Children.Add(updateBtn);
@@ -1433,7 +1429,6 @@ namespace ReVISEApp
                 btnRow.Children.Add(updateBtn);
                 btnRow.Children.Add(installBtn);
             }
-            btnRow.Children.Add(rcBtn);
             btnRow.Children.Add(backupBtn);
             btnRow.Children.Add(shortcutBtn);
             vBody.Children.Add(btnRow);
@@ -1449,6 +1444,32 @@ namespace ReVISEApp
                 });
             }
             sp.Children.Add(verCard);
+
+            // Dedicated RC / Pre-release card (separate from normal stable updates)
+            Border rcCard = MakeSectionCard("RC / Beta Test Builds");
+            StackPanel rcBody = (StackPanel)rcCard.Child;
+            rcBody.Children.Add(new TextBlock
+            {
+                Text = "Optional test builds for trying new features early. Normal users can ignore this and stay on stable releases above.",
+                FontSize = 12.5,
+                Foreground = TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 2, 0, 6)
+            });
+            rcBody.Children.Add(new TextBlock
+            {
+                Text = "Latest RC / beta: " + (!string.IsNullOrEmpty(_latestRcVersion) ? ("v" + _latestRcVersion) : "Not checked yet"),
+                FontSize = 12.5,
+                Foreground = !string.IsNullOrEmpty(_latestRcVersion) ? PillAmberFg : TextMuted,
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+            bool rcNewer = installed && AppCore.IsVersionNewer(_latestRcVersion, _status.InstalledReVISEVersion);
+            string rcLabel = rcNewer ? ("Update to RC v" + _latestRcVersion) : "Check RC Updates";
+            Button rcBtn = MakeSecondaryButton(rcLabel, OnCheckRcUpdate);
+            rcBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            rcBtn.IsEnabled = _status.Found && !_status.Running && installed && !_busy;
+            rcBody.Children.Add(rcBtn);
+            sp.Children.Add(rcCard);
 
             if (!string.IsNullOrEmpty(_actionLog))
             {
@@ -2102,7 +2123,7 @@ namespace ReVISEApp
             }
             bottom.Children.Add(new TextBlock
             {
-                Text = "Your mods, scripts, settings and saves stay untouched. ReVISE backs up your old version before installing.",
+                Text = "Your mods, scripts, settings and saves stay untouched. ReVISE backs up your old version, closes briefly, and reopens automatically when finished.",
                 FontSize = 11.5,
                 Foreground = TextMuted,
                 TextWrapping = TextWrapping.Wrap,
@@ -2150,6 +2171,103 @@ namespace ReVISEApp
             _modalHost.Opacity = 0;
             _modalHost.Visibility = Visibility.Visible;
 
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            _modalHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        }
+
+        private void ShowUpdateCompleteModal(ReleaseInfo rel, string fromVersion)
+        {
+            if (_modalHost == null || rel == null) return;
+            _modalRelease = null;
+            _modalHost.Children.Clear();
+
+            Border card = new Border();
+            card.Width = 540;
+            card.MaxHeight = 500;
+            card.Background = BgCard;
+            card.BorderBrush = Brush("#2E5C45");
+            card.BorderThickness = new Thickness(1);
+            card.CornerRadius = new CornerRadius(12);
+            card.Padding = new Thickness(24, 20, 24, 20);
+            card.HorizontalAlignment = HorizontalAlignment.Center;
+            card.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            StackPanel titleStack = new StackPanel { Margin = new Thickness(0, 0, 0, 14) };
+            Border badge = new Border
+            {
+                Background = PillGreenBg,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 2, 8, 2),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 0, 0, 8),
+                Child = new TextBlock { Text = rel.IsPrerelease ? "UPDATE INSTALLED (RC)" : "UPDATE INSTALLED", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = PillGreenFg }
+            };
+            titleStack.Children.Add(badge);
+            titleStack.Children.Add(new TextBlock { Text = "ReVISE v" + rel.Version + " is installed!", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = TextPrimary });
+            string sub = !string.IsNullOrEmpty(fromVersion)
+                ? ("Updated from v" + fromVersion + "  →  v" + rel.Version)
+                : ("Now running ReVISE v" + rel.Version);
+            titleStack.Children.Add(new TextBlock { Text = sub, FontSize = 12, Foreground = TextSecondary, Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetRow(titleStack, 0);
+            layout.Children.Add(titleStack);
+
+            Grid logWrap = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+            logWrap.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            logWrap.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            logWrap.Children.Add(new TextBlock { Text = "What's new in this update", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 6) });
+            Border logFrame = new Border
+            {
+                Background = BgInput,
+                BorderBrush = BorderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 12, 10, 12),
+                MinHeight = 120,
+                MaxHeight = 240
+            };
+            ScrollViewer sv = MakeSmoothScrollViewer();
+            sv.Content = new TextBlock
+            {
+                Text = AppCore.FormatChangelogText(rel.Body),
+                FontSize = 12.5,
+                Foreground = TextPrimary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 20,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            logFrame.Child = sv;
+            Grid.SetRow(logFrame, 1);
+            logWrap.Children.Add(logFrame);
+            Grid.SetRow(logWrap, 1);
+            layout.Children.Add(logWrap);
+
+            StackPanel bottom = new StackPanel();
+            bottom.Children.Add(new TextBlock
+            {
+                Text = "Both WingVIn and ReVISE.exe are up to date. Your mods, scripts, settings, and saves were kept.",
+                FontSize = 11.5,
+                Foreground = TextMuted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 14)
+            });
+            Button doneBtn = MakePrimaryButton("Done", delegate { HideUpdateModal(false); });
+            doneBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            bottom.Children.Add(doneBtn);
+            Grid.SetRow(bottom, 2);
+            layout.Children.Add(bottom);
+
+            card.Child = layout;
+            _modalHost.Children.Add(card);
+            TranslateTransform tt = new TranslateTransform(0, 10);
+            card.RenderTransform = tt;
+            _modalHost.Opacity = 0;
+            _modalHost.Visibility = Visibility.Visible;
             CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
             _modalHost.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
             tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
@@ -2218,6 +2336,7 @@ namespace ReVISEApp
                 RenderActiveTab();
                 return;
             }
+            string previousVer = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion ?? "";
             string ver = rel != null ? rel.Version : "newest";
             string args = "-Folder " + AppCore.PsQuote(_status.Folder) + " -AppDir " + AppCore.PsQuote(_appDir) + " -Quiet";
             if (rel != null && !string.IsNullOrEmpty(rel.Tag))
@@ -2258,6 +2377,7 @@ namespace ReVISEApp
                             SetBanner("ReVISE v" + ver + " installed! Restarting ReVISE.exe...", false);
                             try
                             {
+                                AppCore.WriteUpdateCompleteMarker(previousVer, ver, rel != null && rel.IsPrerelease, rel != null ? rel.Body : "");
                                 AppCore.LaunchSelfUpdateAndRestart(currentExe, stagedExe, Process.GetCurrentProcess().Id, true);
                                 Application.Current.Shutdown();
                                 return;
@@ -2271,6 +2391,12 @@ namespace ReVISEApp
                         {
                             string firstLine = _actionLog.Split('\n')[0].Trim();
                             SetBanner(string.IsNullOrEmpty(firstLine) ? ("ReVISE v" + ver + " installed!") : firstLine, false);
+                            ShowUpdateCompleteModal(new ReleaseInfo
+                            {
+                                Version = ver,
+                                IsPrerelease = rel != null && rel.IsPrerelease,
+                                Body = rel != null ? rel.Body : ""
+                            }, previousVer);
                         }
                     }
                     else

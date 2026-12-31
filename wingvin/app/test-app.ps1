@@ -244,6 +244,8 @@ public static class Tests
                 !fmt.Contains("##") && !fmt.Contains("**") && !fmt.Contains("`"));
 
             // 10. LaunchSelfUpdateAndRestart swaps ReVISE.exe.new -> ReVISE.exe cleanly
+            // Use a real script-safe helper target (cmd.exe? No, a copied exe) — keep restart=false here
+            // and separately verify the restart helper script runs with zero PowerShell errors.
             string fakeExe = Path.Combine(root, "O'Brien App", "ReVISE.exe");
             string fakeNew = fakeExe + ".new";
             Put(fakeExe, "old-exe-v027");
@@ -251,6 +253,7 @@ public static class Tests
             using (System.Diagnostics.Process swapProc = AppCore.LaunchSelfUpdateAndRestart(fakeExe, fakeNew, 0, false))
             {
                 swapProc.WaitForExit(10000);
+                Check("LaunchSelfUpdateAndRestart helper exits 0", swapProc.ExitCode == 0);
             }
             Check("LaunchSelfUpdateAndRestart replaces ReVISE.exe cleanly and cleans up .new/.old",
                 File.Exists(fakeExe) &&
@@ -280,6 +283,16 @@ public static class Tests
                 rcRel.Version == "0.2.8-rc2" &&
                 rcRel.IsPrerelease &&
                 rcRel.AssetSizeBytes == 67890);
+
+            // 12. Update-complete marker roundtrip and cleanup
+            AppCore.WriteUpdateCompleteMarker("0.2.7", "0.2.8-rc1", true, "## What's new\n- Test item");
+            string fromVer;
+            ReleaseInfo doneRel = AppCore.ConsumeUpdateCompleteMarker(out fromVer);
+            string fromVer2;
+            ReleaseInfo doneRel2 = AppCore.ConsumeUpdateCompleteMarker(out fromVer2);
+            Check("UpdateCompleteMarker roundtrips and deletes after read",
+                doneRel != null && fromVer == "0.2.7" && doneRel.Version == "0.2.8-rc1" &&
+                doneRel.IsPrerelease && doneRel.Body.Contains("Test item") && doneRel2 == null);
         }
         finally
         {

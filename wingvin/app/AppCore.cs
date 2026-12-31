@@ -1684,6 +1684,58 @@ namespace ReVISEApp
             catch { }
         }
 
+        public static string UpdateCompleteMarkerPath()
+        {
+            return Path.Combine(Path.GetTempPath(), "revise-updated-complete.txt");
+        }
+
+        public static void WriteUpdateCompleteMarker(string fromVersion, string toVersion, bool isPrerelease, string changelog)
+        {
+            try
+            {
+                string text = (fromVersion ?? "") + "\n" +
+                              (toVersion ?? "") + "\n" +
+                              (isPrerelease ? "1" : "0") + "\n" +
+                              (changelog ?? "");
+                File.WriteAllText(UpdateCompleteMarkerPath(), text, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        public static ReleaseInfo ConsumeUpdateCompleteMarker(out string fromVersion)
+        {
+            fromVersion = "";
+            string path = UpdateCompleteMarkerPath();
+            try
+            {
+                if (!File.Exists(path)) return null;
+                string raw = File.ReadAllText(path, Encoding.UTF8).Replace("\r\n", "\n");
+                try { File.Delete(path); } catch { }
+                int i1 = raw.IndexOf('\n');
+                if (i1 < 0) return null;
+                int i2 = raw.IndexOf('\n', i1 + 1);
+                if (i2 < 0) return null;
+                int i3 = raw.IndexOf('\n', i2 + 1);
+                if (i3 < 0) return null;
+                fromVersion = raw.Substring(0, i1).Trim();
+                string toVer = raw.Substring(i1 + 1, i2 - i1 - 1).Trim();
+                string pre = raw.Substring(i2 + 1, i3 - i2 - 1).Trim();
+                string body = raw.Substring(i3 + 1);
+                if (string.IsNullOrEmpty(toVer)) return null;
+                ReleaseInfo info = new ReleaseInfo();
+                info.Version = toVer;
+                info.Title = "ReVISE v" + toVer + " Installed";
+                info.IsPrerelease = (pre == "1");
+                info.Body = body;
+                return info;
+            }
+            catch
+            {
+                try { if (File.Exists(path)) File.Delete(path); } catch { }
+                return null;
+            }
+        }
+
         public static Process LaunchSelfUpdateAndRestart(string currentExePath, string stagedNewExePath, int waitPid, bool restartAfterSwap)
         {
             if (string.IsNullOrEmpty(currentExePath) || string.IsNullOrEmpty(stagedNewExePath))
@@ -1693,13 +1745,14 @@ namespace ReVISEApp
             sb.AppendLine("$ErrorActionPreference = 'Stop'");
             if (waitPid > 0)
             {
-                sb.AppendLine("try { Wait-Process -Id " + waitPid + " -Timeout 15 -ErrorAction SilentlyContinue } catch {}");
+                sb.AppendLine("try { Wait-Process -Id " + waitPid + " -Timeout 20 -ErrorAction SilentlyContinue } catch {}");
+                sb.AppendLine("Start-Sleep -Milliseconds 300");
             }
             sb.AppendLine("$cur = " + PsQuote(currentExePath));
             sb.AppendLine("$new = " + PsQuote(stagedNewExePath));
             sb.AppendLine("$old = " + PsQuote(oldPath));
             sb.AppendLine("$swapped = $false");
-            sb.AppendLine("for ($i = 0; $i -lt 15; $i++) {");
+            sb.AppendLine("for ($i = 0; $i -lt 20; $i++) {");
             sb.AppendLine("  try {");
             sb.AppendLine("    if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }");
             sb.AppendLine("    if (Test-Path -LiteralPath $cur) { Move-Item -LiteralPath $cur -Destination $old -Force }");
@@ -1713,7 +1766,15 @@ namespace ReVISEApp
             sb.AppendLine("if ($swapped) { try { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue } } catch {} }");
             if (restartAfterSwap)
             {
-                sb.AppendLine("if ($swapped -and (Test-Path -LiteralPath $cur)) { Start-Process -FilePath $cur -WorkingDirectory (Split-Path -LiteralPath $cur -Parent) }");
+                // Always relaunch even if the swap fell back to the previous executable.
+                sb.AppendLine("if (Test-Path -LiteralPath $cur) {");
+                sb.AppendLine("  Start-Sleep -Milliseconds 250");
+                sb.AppendLine("  $psi = New-Object System.Diagnostics.ProcessStartInfo");
+                sb.AppendLine("  $psi.FileName = $cur");
+                sb.AppendLine("  $psi.WorkingDirectory = [System.IO.Path]::GetDirectoryName($cur)");
+                sb.AppendLine("  $psi.UseShellExecute = $true");
+                sb.AppendLine("  [void][System.Diagnostics.Process]::Start($psi)");
+                sb.AppendLine("}");
             }
 
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
@@ -1721,8 +1782,8 @@ namespace ReVISEApp
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = ps;
             psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded;
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
+            psi.UseShellExecute = true;
+            psi.WindowStyle = ProcessWindowStyle.Hidden;
             return Process.Start(psi);
         }
     }
