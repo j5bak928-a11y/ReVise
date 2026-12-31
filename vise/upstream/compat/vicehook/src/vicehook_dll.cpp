@@ -1300,7 +1300,7 @@ void ensure_keyboard_hooks() noexcept
         return;
     if (g_logged_keyboard_block.exchange(true, std::memory_order_relaxed))
         return;
-#ifdef VISE_VH_PENGVIN
+#ifdef PENGVIN_NATIVE
     log_to_host(VISE_LOG_INFO, "[ViceHook] keyboard block forwarded to host when a menu is active");
 #else
     log_to_host(VISE_LOG_INFO, "[ViceHook] blocking polled keyboard input from the runner");
@@ -1866,7 +1866,7 @@ VISE_PLUGIN_EXPORT vise_status_t VISE_CALL vise_compat_vicehook_init(
     start_mouse_hook();
     if (vise::compat::install_game_keyboard_block(&game_hides_polled_key, &game_blanks_polled_keyboard)) {
         g_logged_keyboard_block.store(true, std::memory_order_relaxed);
-#ifdef VISE_VH_PENGVIN
+#ifdef PENGVIN_NATIVE
         log_to_host(VISE_LOG_INFO, "[ViceHook] keyboard block forwarded to host when a menu is active");
 #else
         log_to_host(VISE_LOG_INFO, "[ViceHook] blocking polled keyboard input from the runner");
