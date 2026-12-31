@@ -2220,12 +2220,12 @@ private:
         }
         if (why != nullptr) {
             const std::string detail = "texture list of '" + donor->label + "' not taken: " + why;
-            emit_stream_log(StreamEventKind::SyncError, d.stream_path.c_str(), detail.c_str());
+            emit_log(StreamEventKind::SyncError, d.stream_path.c_str(), detail.c_str());
             return DonorOutcome::Failed;
         }
         backend_->preserve_stock_texture_list(d.str_index, handle, collection);
         const std::string detail = "took the texture list of '" + donor->label + "'";
-        emit_stream_log(StreamEventKind::TextureList, d.stream_path.c_str(), detail.c_str());
+        emit_log(StreamEventKind::TextureList, d.stream_path.c_str(), detail.c_str());
         return DonorOutcome::Taken;
     }
 
