@@ -498,6 +498,44 @@ struct FlowStatusInfo {
     return call.return_bool();
 }
 
+struct FlowControllerInfo {
+    uint64_t controller = 0;
+    uint64_t runner = 0;
+    uint64_t context = 0;
+    uint64_t flags = 0;
+};
+
+[[nodiscard]] inline std::optional<FlowControllerInfo> controller_info(vise::Host host) noexcept
+{
+    vise::NativeCall call{};
+    if (host.invoke_native(flow_controller_info_hash, call) != VISE_OK || call.ctx.return_count < 4u)
+        return std::nullopt;
+    return FlowControllerInfo{
+        call.return_u64(0u),
+        call.return_u64(1u),
+        call.return_u64(2u),
+        call.return_u64(3u),
+    };
+}
+
+[[nodiscard]] inline std::optional<uint32_t> finished_node_count(vise::Host host) noexcept
+{
+    vise::NativeCall call{};
+    if (host.invoke_native(flow_finished_count_hash, call) != VISE_OK || call.ctx.return_count < 1u)
+        return std::nullopt;
+    return call.return_u32();
+}
+
+[[nodiscard]] inline std::optional<uint32_t> finished_node_at(vise::Host host,
+                                                              uint32_t index) noexcept
+{
+    vise::NativeCall call{};
+    call.push_u32(index);
+    if (host.invoke_native(flow_finished_node_hash, call) != VISE_OK || call.ctx.return_count < 1u)
+        return std::nullopt;
+    return call.return_u32();
+}
+
 [[nodiscard]] inline std::optional<uint64_t> save_write_count(vise::Host host) noexcept
 {
     vise::NativeCall call{};
