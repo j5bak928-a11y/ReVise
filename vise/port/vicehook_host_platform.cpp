@@ -99,6 +99,7 @@ struct State {
     vise_vh_compat_control_v1 control{};
     vise_vh_compat_services_v1 services{};
     std::string layer;
+    std::string log_path;
     std::string patterns;
     std::atomic<bool> live{false};
     std::atomic<bool> reload_requested{false};
@@ -525,6 +526,15 @@ void start(const StartInfo& info) noexcept
 
         s.autosave_slot = verified_autosave_slot(host);
         s.layer = launcher_layer();
+        s.log_path.clear();
+        if (!ini_dir.empty()) {
+            std::error_code ec;
+            const auto plugins_dir = ini_dir / "user-plugins";
+            std::filesystem::create_directories(plugins_dir, ec);
+            auto lp = plugins_dir / "ViceHook.log";
+            lp.make_preferred();
+            s.log_path = lp.string();
+        }
         s.patterns = std::to_string((info.pins_verified ? 2 : 0) + int(info.methods_verified) +
                                     int(s.autosave_slot != 0u)) +
                      " of 8 engine patterns resolved; not found: script_call, newobj, gc_heap_base, gc_heap_size" +
@@ -538,7 +548,7 @@ void start(const StartInfo& info) noexcept
         svc.live_game = 1u;
         svc.ctx = &s;
         svc.layer = {s.layer.data(), s.layer.size()};
-        svc.log_path = {}; // VISE on PengVIn writes no vise.log of its own: its log goes to PengVIn's
+        svc.log_path = {s.log_path.data(), s.log_path.size()};
         svc.patterns = {s.patterns.data(), s.patterns.size()};
         svc.native_count = &svc_native_count;
         svc.wake_reload_worker = &svc_wake_reload_worker;
