@@ -9533,8 +9533,16 @@ struct Runtime {
             const std::string stem(stem_u8.begin(), stem_u8.end());
             auto storage_path = vise::luau::resolve_storage_path(directory->directory(), stem);
             const bool rejected = !storage_path.has_value();
+            const auto script_t0 = std::chrono::steady_clock::now();
             if (replace(entry.active, source, chunk.c_str(), nullptr, std::move(storage_path),
                         rejected, &entry.rejected_modules, std::nullopt, &entry.last_error)) {
+                const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - script_t0).count();
+                if (load_ms >= 15) {
+                    host.log(VISE_LOG_INFO,
+                             "Luau script '" + std::string(name.begin(), name.end()) +
+                                 "' loaded (" + std::to_string(load_ms) + " ms)");
+                }
                 flat_slot_reported.erase(flat_shadow_key(name));
                 enforce_slot_limit();
                 entry.rejected_modules.clear();

@@ -76,6 +76,10 @@ namespace ReVISEApp
         public List<string> FailedMods = new List<string>();
         public List<string> Warnings = new List<string>();
         public List<string> Clashes = new List<string>();
+        public List<string> Hitches = new List<string>();
+        public int TotalHitchCount;
+        public int SevereHitchCount;
+        public Dictionary<string, int> ModLoadTimesMs = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> PerModNote = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public string RawLastRun;
     }
@@ -101,6 +105,8 @@ namespace ReVISEApp
         public string BundledReVISEVersion;
         public bool HasSavesBackup;
         public string LastBackupText;
+        public bool HasBuiltInViseConflict;
+        public string BuiltInViseNote;
     }
 
     public sealed class ScriptRunResult
@@ -284,6 +290,37 @@ namespace ReVISEApp
             st.Folder = Path.GetFullPath(folder).TrimEnd('\\');
             st.Running = FindRunningWingVInFolders().Any(x => string.Equals(x, st.Folder, StringComparison.OrdinalIgnoreCase));
             st.InstalledReVISEVersion = ReadModTomlVersion(Path.Combine(st.Folder, @"mods\vise"));
+
+            // Check WingVIn 0.1.22+ built-in VISE double-load conflict (another enabled mod declaring id = "vise")
+            try
+            {
+                string modsDir = Path.Combine(st.Folder, "mods");
+                string stateFile = Path.Combine(modsDir, @".pengvin\state.toml");
+                string stateText = File.Exists(stateFile) ? File.ReadAllText(stateFile) : "";
+                bool viseOn = Regex.IsMatch(stateText, @"(?m)^\s*""?vise""?\s*=\s*true\b");
+                if (viseOn && Directory.Exists(modsDir))
+                {
+                    foreach (string dir in Directory.GetDirectories(modsDir))
+                    {
+                        string folderName = Path.GetFileName(dir);
+                        if (string.IsNullOrEmpty(folderName) || folderName.StartsWith(".") ||
+                            folderName.Equals("vise", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        string toml = Path.Combine(dir, "mod.toml");
+                        if (!File.Exists(toml)) continue;
+                        string t = File.ReadAllText(toml);
+                        bool declaresVise = Regex.IsMatch(t, @"(?m)^\s*id\s*=\s*""vise""");
+                        bool otherOn = Regex.IsMatch(stateText, @"(?m)^\s*""?" + Regex.Escape(folderName) + @"""?\s*=\s*true\b");
+                        if (declaresVise && otherOn)
+                        {
+                            st.HasBuiltInViseConflict = true;
+                            st.BuiltInViseNote = "Another VISE mod ('" + folderName + "') is enabled alongside ReVISE. Turn one off so mods do not load twice.";
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
 
             // Read WingVIn version from newest log if available
             string logsDir = Path.Combine(st.Folder, "logs");
@@ -527,20 +564,58 @@ namespace ReVISEApp
 
                 HashSet<string> loadedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 HashSet<string> failedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                HashSet<string> clashSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool sawPengvinVise = Regex.IsMatch(run, @"1\.\d+\.\d+-pengvin\.\d+");
+                bool sawRevise = Regex.IsMatch(run, @"(?m)^\[INFO\] VISE 0\.\d+\.\d+");
+                if (sawPengvinVise && sawRevise)
+                {
+                    string dv = "Both WingVIn's built-in VISE and ReVISE appear in the last run log — turn one off so mods do not double-load.";
+                    if (clashSet.Add(dv)) res.Clashes.Add(dv);
+                }
 
                 foreach (string rawLine in run.Split('\n'))
                 {
                     string line = rawLine.TrimEnd('\r');
                     if (line.Length == 0) continue;
 
-                    // Plugin loaded
-                    Match mPlug = Regex.Match(line, @"loaded plugin '([^']+)'");
+                    // Performance hitch / stutter reports
+                    Match mHitch = Regex.Match(line, @"perf:\s*(\d+)\s+hitch\(es\)\s+since last report,\s*latest:\s*(.+)");
+                    if (mHitch.Success)
+                    {
+                        int count = 0;
+                        int.TryParse(mHitch.Groups[1].Value, out count);
+                        res.TotalHitchCount += count;
+                        string detail = mHitch.Groups[2].Value.Trim();
+                        if (detail.StartsWith("severe", StringComparison.OrdinalIgnoreCase))
+                            res.SevereHitchCount += count;
+                        if (res.Hitches.Count < 8)
+                            res.Hitches.Add(count + "x — " + detail);
+                        continue;
+                    }
+
+                    // Code/hook clash lines
+                    if (Regex.IsMatch(line, @"another mod has it|another mod changed|hook clash|already hooked|already taken", RegexOptions.IgnoreCase))
+                    {
+                        string cleaned = Regex.Replace(line, @"^\[(?:INFO|WARN|ERROR)\]\s*", "").Trim();
+                        if (clashSet.Add(cleaned)) res.Clashes.Add(cleaned);
+                    }
+
+                    // Plugin loaded (with optional load time in ms)
+                    Match mPlug = Regex.Match(line, @"loaded plugin '([^']+)'(?:[^(]*\((\d+)\s*ms\))?");
                     if (mPlug.Success)
                     {
                         string n = mPlug.Groups[1].Value;
+                        int ms = 0;
+                        bool hasMs = mPlug.Groups[2].Success && int.TryParse(mPlug.Groups[2].Value, out ms);
+                        string note = hasMs ? ("Loaded last run (" + ms + " ms)") : "Loaded last run";
+                        if (hasMs)
+                        {
+                            res.ModLoadTimesMs[n] = ms;
+                            res.ModLoadTimesMs[Path.GetFileNameWithoutExtension(n)] = ms;
+                        }
                         if (loadedSet.Add(n)) res.LoadedMods.Add(n);
-                        res.PerModNote[Path.GetFileNameWithoutExtension(n)] = "Loaded last run";
-                        res.PerModNote[n] = "Loaded last run";
+                        res.PerModNote[Path.GetFileNameWithoutExtension(n)] = note;
+                        res.PerModNote[n] = note;
                         continue;
                     }
                     Match mPlain = Regex.Match(line, @"loaded plain ASI '([^']+)'");
@@ -552,13 +627,33 @@ namespace ReVISEApp
                         res.PerModNote[n] = "Loaded last run";
                         continue;
                     }
-                    Match mEarly = Regex.Match(line, @"vise: early: loaded ([^\s(]+)");
+                    Match mEarly = Regex.Match(line, @"vise: early:\s*([^\s(]+)\s+loaded before the game starts(?:\s*\((\d+)\s*ms\))?");
                     if (mEarly.Success)
                     {
                         string n = mEarly.Groups[1].Value;
+                        int ms = 0;
+                        bool hasMs = mEarly.Groups[2].Success && int.TryParse(mEarly.Groups[2].Value, out ms);
+                        string note = hasMs ? ("Loaded last run (" + ms + " ms)") : "Loaded last run";
+                        if (hasMs)
+                        {
+                            res.ModLoadTimesMs[n] = ms;
+                            res.ModLoadTimesMs[Path.GetFileNameWithoutExtension(n)] = ms;
+                        }
                         if (loadedSet.Add(n)) res.LoadedMods.Add(n);
-                        res.PerModNote[Path.GetFileNameWithoutExtension(n)] = "Loaded last run";
-                        res.PerModNote[n] = "Loaded last run";
+                        res.PerModNote[Path.GetFileNameWithoutExtension(n)] = note;
+                        res.PerModNote[n] = note;
+                        continue;
+                    }
+                    Match mScript = Regex.Match(line, @"Luau script '([^']+)' loaded \((\d+)\s*ms\)");
+                    if (mScript.Success)
+                    {
+                        string n = mScript.Groups[1].Value;
+                        int ms = 0;
+                        if (int.TryParse(mScript.Groups[2].Value, out ms))
+                        {
+                            res.ModLoadTimesMs[n] = ms;
+                            res.ModLoadTimesMs[Path.GetFileNameWithoutExtension(n)] = ms;
+                        }
                         continue;
                     }
                     Match mFail = Regex.Match(line, @"\[ERROR\]\s+(?:plugin '([^']+)'|VISE ScriptHook-VI plugin '([^']+)'|vise: early: ([^\s:]+)):\s*(.+)");
@@ -677,6 +772,57 @@ namespace ReVISEApp
                 if (kv.Value.Count > 1 && lastRun != null)
                 {
                     lastRun.Clashes.Add("Duplicate mod '" + kv.Key + "' found in: " + string.Join(" and ", kv.Value));
+                }
+            }
+
+            // Detect hotkey clashes across mod .ini files (user-plugins and early)
+            if (lastRun != null)
+            {
+                Dictionary<string, List<string>> hotkeys = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                string[] iniFolders = new string[] { Path.Combine(dataDir, "user-plugins"), Path.Combine(dataDir, "early") };
+                foreach (string folder in iniFolders)
+                {
+                    if (!Directory.Exists(folder)) continue;
+                    try
+                    {
+                        foreach (string ini in Directory.GetFiles(folder, "*.ini"))
+                        {
+                            string modName = Path.GetFileNameWithoutExtension(ini);
+                            if (string.Equals(modName, "ViceHook", StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(modName, "vise", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            foreach (string raw in File.ReadAllLines(ini))
+                            {
+                                string ln = raw.Trim();
+                                if (ln.Length == 0 || ln.StartsWith("#") || ln.StartsWith(";") || ln.StartsWith("[")) continue;
+                                int cmt = ln.IndexOfAny(new char[] { '#', ';' });
+                                if (cmt >= 0) ln = ln.Substring(0, cmt).Trim();
+                                Match mk = Regex.Match(ln, @"^(?:hotkey|menu_key|toggle_key|open_key|menu_hotkey)\s*=\s*(.+)$", RegexOptions.IgnoreCase);
+                                if (!mk.Success) continue;
+                                string val = mk.Groups[1].Value.Trim().ToUpperInvariant();
+                                if (val.Length == 0 || val == "0" || val == "NONE" || val == "OFF" || val == "FALSE" || val == "0X0" || val == "0X00")
+                                    continue;
+                                List<string> owners;
+                                if (!hotkeys.TryGetValue(val, out owners))
+                                {
+                                    owners = new List<string>();
+                                    hotkeys[val] = owners;
+                                }
+                                if (!owners.Any(x => string.Equals(x, modName, StringComparison.OrdinalIgnoreCase)))
+                                    owners.Add(modName);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                foreach (KeyValuePair<string, List<string>> hk in hotkeys)
+                {
+                    if (hk.Value.Count > 1)
+                    {
+                        string msg = "Same key (" + hk.Key + ") used by: " + string.Join(", ", hk.Value);
+                        if (!lastRun.Clashes.Contains(msg))
+                            lastRun.Clashes.Add(msg);
+                    }
                 }
             }
 

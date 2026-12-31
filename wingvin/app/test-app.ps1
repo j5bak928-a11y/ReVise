@@ -94,8 +94,9 @@ public static class Tests
             Directory.CreateDirectory(Path.Combine(data, @"packages\my-pack"));
 
             File.WriteAllBytes(Path.Combine(data, @"user-plugins\EnhancedGore.asi"), MakeMinimalPe(null, "ViceHook.dll"));
-            Put(Path.Combine(data, @"user-plugins\EnhancedGore.ini"), "gore=1");
+            Put(Path.Combine(data, @"user-plugins\EnhancedGore.ini"), "gore=1\nhotkey=F8\n");
             File.WriteAllBytes(Path.Combine(data, @"user-plugins\LootGoblin.asi"), MakeMinimalPe("shvi_plugin_load", null));
+            Put(Path.Combine(data, @"user-plugins\LootGoblin.ini"), "hotkey=F8\n");
             File.WriteAllBytes(Path.Combine(data, @"early\DriveHUD.dll"), MakeMinimalPe(null, "D3D12CreateDevice"));
             File.WriteAllBytes(Path.Combine(data, @"early\MisplacedPlugin.asi"), MakeMinimalPe("vise_plugin_init", null));
             Put(Path.Combine(data, @"early\MisplacedPlugin.ini"), "keep=yes");
@@ -113,13 +114,23 @@ public static class Tests
             Put(Path.Combine(mods, @".pengvin\logs\vise.log"),
                 "[INFO] VISE 0.2.5\n[INFO] loaded plugin 'OldMod.asi'\n" +
                 "[INFO] VISE 0.2.6\n" +
-                "[INFO] loaded plugin 'EnhancedGore.asi' of the player\n" +
-                "[INFO] loaded plugin 'LootGoblin.asi' of the player\n" +
+                "[INFO] loaded plugin 'EnhancedGore.asi' of the player (14 ms)\n" +
+                "[INFO] loaded plugin 'LootGoblin.asi' of the player (6 ms)\n" +
+                "[INFO] vise: early: DriveHUD.dll loaded before the game starts (9 ms)\n" +
+                "[INFO] ViceGarageBoats: the marinas are off: 0x2B214B0: another mod has it\n" +
+                "[WARN] perf: 2 hitch(es) since last report, latest: severe 42000us top vise-luau 38000us\n" +
                 "[ERROR] plugin 'BadMod.asi': failed to init\n");
 
             LastRunSummary lr = AppCore.ParseLastRun(wv);
             Check("ParseLastRun reads only latest run",
-                lr.HasLog && lr.ReVISEVersion == "0.2.6" && lr.LoadedMods.Count == 2 && lr.FailedMods.Count == 1);
+                lr.HasLog && lr.ReVISEVersion == "0.2.6" && lr.LoadedMods.Count == 3 && lr.FailedMods.Count == 1);
+            Check("ParseLastRun reads load times in ms",
+                lr.ModLoadTimesMs.ContainsKey("EnhancedGore.asi") && lr.ModLoadTimesMs["EnhancedGore.asi"] == 14 &&
+                lr.ModLoadTimesMs.ContainsKey("DriveHUD.dll") && lr.ModLoadTimesMs["DriveHUD.dll"] == 9);
+            Check("ParseLastRun captures perf hitches and severe counts",
+                lr.TotalHitchCount == 2 && lr.SevereHitchCount == 2 && lr.Hitches.Count == 1);
+            Check("ParseLastRun captures game code clash lines",
+                lr.Clashes.Any(c => c.Contains("0x2B214B0")));
 
             List<ModEntry> list = AppCore.ScanMods(wv, lr);
             ModEntry gore = list.FirstOrDefault(m => m.Name == "Enhanced Gore");
@@ -130,7 +141,7 @@ public static class Tests
             ModEntry pkg = list.FirstOrDefault(m => m.Id == "package:my-pack");
 
             Check("ScanMods classifies ViceHook plugin as Ready with last-run note",
-                gore != null && gore.Status == ModStatus.Ready && gore.LastRunNote == "Loaded last run");
+                gore != null && gore.Status == ModStatus.Ready && gore.LastRunNote == "Loaded last run (14 ms)");
             Check("ScanMods classifies ScriptHook VI plugin as Ready",
                 shvi != null && shvi.Status == ModStatus.Ready && shvi.CategoryLabel.StartsWith("ScriptHook VI"));
             Check("ScanMods marks D3D12 mod as DoesNotWorkYet",
@@ -138,7 +149,18 @@ public static class Tests
             Check("ScanMods flags misplaced plugin in early",
                 misp != null && misp.Status == ModStatus.NeedsAttention && misp.MisplacedInEarly);
             Check("ScanMods detects Native Quit + Outfitters clash",
-                ows != null && ows.Status == ModStatus.NeedsAttention && lr.Clashes.Count == 1);
+                ows != null && ows.Status == ModStatus.NeedsAttention && lr.Clashes.Any(c => c.Contains("Native Quit")));
+            Check("ScanMods detects same hotkey clash",
+                lr.Clashes.Any(c => c.Contains("F8") && c.Contains("EnhancedGore") && c.Contains("LootGoblin")));
+
+            // Built-in VISE conflict detection (WingVIn 0.1.22+)
+            Put(Path.Combine(mods, @"pengvin-vise\mod.toml"), "id = \"vise\"\nname = \"VISE\"\nversion = \"1.2.0-pengvin.2\"\n");
+            Put(Path.Combine(mods, @".pengvin\state.toml"), "[enabled]\nvise = true\npengvin-vise = true\nnative-quit = true\n");
+            WingVInStatus stConflict = AppCore.InspectWingVIn(wv, root);
+            Check("InspectWingVIn detects WingVIn built-in VISE conflict",
+                stConflict.HasBuiltInViseConflict && stConflict.BuiltInViseNote.Contains("pengvin-vise"));
+            Directory.Delete(Path.Combine(mods, "pengvin-vise"), true);
+            Put(Path.Combine(mods, @".pengvin\state.toml"), "[enabled]\nvise = true\nnative-quit = true\n");
             Check("ScanMods reads VISE package name and version",
                 pkg != null && pkg.Name == "My Pack" && pkg.Version == "1.2");
 

@@ -593,12 +593,16 @@ fn load_own_early(host: Host, folder: &Path, mods_dir: &Path) {
         }
         // In the log before it runs: if it stops the game, this line is the last one.
         host.log(LogLevel::Info, &format!("vise: early: loading {name}"));
+        let t0 = std::time::Instant::now();
         match early::load(&file) {
             Ok(early::Loaded { vise_plugin: true }) => host.log(
                 LogLevel::Warn,
                 &format!("vise: early: {name} is a VISE plugin and does nothing here, move it to user-plugins"),
             ),
-            Ok(_) => host.log(LogLevel::Info, &format!("vise: early: {name} loaded before the game starts")),
+            Ok(_) => host.log(
+                LogLevel::Info,
+                &format!("vise: early: {name} loaded before the game starts ({} ms)", t0.elapsed().as_millis()),
+            ),
             Err(err) => host.log(LogLevel::Error, &format!("vise: early: {name} did not load: {err}")),
         }
     }
@@ -609,12 +613,14 @@ fn load_strangers(host: Host, folder: &Path, own_early: &Path) {
     for file in early::strangers(folder, own_early) {
         let name = file.file_name().unwrap_or_default().to_string_lossy();
         host.log(LogLevel::Info, &format!("vise: early: loading {name} from {}", folder.display()));
+        let t0 = std::time::Instant::now();
         match early::load(&file) {
             Ok(_) => host.log(
                 LogLevel::Warn,
                 &format!(
-                    "vise: early: {name} loaded before the game starts. An update of VISE deletes it there: move it, with \
+                    "vise: early: {name} loaded before the game starts ({} ms). An update of VISE deletes it there: move it, with \
                      the files that came with it, to {}",
+                    t0.elapsed().as_millis(),
                     own_early.display()
                 ),
             ),

@@ -1476,14 +1476,34 @@ namespace ReVISEApp
                 return sv;
             }
 
+            if (_status.HasBuiltInViseConflict && !string.IsNullOrEmpty(_status.BuiltInViseNote))
+            {
+                Border conflictCard = MakeSectionCard("WingVIn Built-in VISE Warning");
+                conflictCard.BorderBrush = PillAmberFg;
+                StackPanel cc = (StackPanel)conflictCard.Child;
+                cc.Children.Add(new TextBlock { Text = _status.BuiltInViseNote, FontSize = 12.5, Foreground = PillAmberFg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+                sp.Children.Add(conflictCard);
+            }
+
             if (_lastRun.Clashes.Count > 0)
             {
-                Border clashCard = MakeSectionCard("Clashes Detected");
+                Border clashCard = MakeSectionCard("Clashes Detected (" + _lastRun.Clashes.Count + ")");
                 clashCard.BorderBrush = PillAmberFg;
                 StackPanel cb = (StackPanel)clashCard.Child;
                 foreach (string c in _lastRun.Clashes)
                     cb.Children.Add(new TextBlock { Text = "• " + c, FontSize = 12.5, Foreground = PillAmberFg, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
                 sp.Children.Add(clashCard);
+            }
+
+            if (_lastRun.Hitches.Count > 0)
+            {
+                string hTitle = "Stutters & Hitches (" + _lastRun.TotalHitchCount +
+                    (_lastRun.SevereHitchCount > 0 ? (", " + _lastRun.SevereHitchCount + " severe") : "") + ")";
+                Border hitchCard = MakeSectionCard(hTitle);
+                StackPanel hb = (StackPanel)hitchCard.Child;
+                foreach (string h in _lastRun.Hitches)
+                    hb.Children.Add(new TextBlock { Text = "• " + h, FontSize = 12, Foreground = TextSecondary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                sp.Children.Add(hitchCard);
             }
 
             if (_lastRun.FailedMods.Count > 0)
@@ -1504,7 +1524,11 @@ namespace ReVISEApp
             else
             {
                 foreach (string l in _lastRun.LoadedMods)
-                    ob.Children.Add(new TextBlock { Text = "• " + l, FontSize = 12.5, Foreground = PillGreenFg, Margin = new Thickness(0, 2, 0, 0) });
+                {
+                    int ms = 0;
+                    string line = _lastRun.ModLoadTimesMs.TryGetValue(l, out ms) ? (l + "  •  " + ms + " ms") : l;
+                    ob.Children.Add(new TextBlock { Text = "• " + line, FontSize = 12.5, Foreground = PillGreenFg, Margin = new Thickness(0, 2, 0, 0) });
+                }
             }
             sp.Children.Add(okCard);
 

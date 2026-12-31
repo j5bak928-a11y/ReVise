@@ -24,6 +24,17 @@ function Install-ReVISE([string]$root) {
     $mods = Join-Path $root 'mods'
     Enable-Mod $mods 'vise'
     Ensure-ViseIni $mods
+    $otherVise = @()
+    foreach ($dir in Get-ChildItem -LiteralPath $mods -Directory -ErrorAction SilentlyContinue) {
+        if ($dir.Name -eq 'vise' -or $dir.Name.StartsWith('.')) { continue }
+        $toml = Join-Path $dir.FullName 'mod.toml'
+        if ((Test-Path -LiteralPath $toml) -and ([IO.File]::ReadAllText($toml) -match '(?m)^\s*id\s*=\s*"vise"')) {
+            $otherVise += $dir.Name
+        }
+    }
+    if ($otherVise.Count -gt 0) {
+        Write-Host ("Warning: another VISE mod folder was found (" + ($otherVise -join ', ') + "). Turn off WingVIn's built-in VISE so mods do not load twice.")
+    }
 }
 
 try {
