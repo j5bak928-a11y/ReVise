@@ -53,31 +53,10 @@ pub fn ini_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str>
     None
 }
 
-/// File names listed in `dll_loader.txt` (in exact written order), ignoring `#` comments,
-/// blank lines, and entries that escape the mod folder (`..`, separators, or drive prefixes).
-pub fn dll_loader_entries(text: &str) -> Vec<String> {
-    text.trim_start_matches('\u{feff}')
-        .lines()
-        .map(|line| line.split('#').next().unwrap_or("").trim())
-        .filter(|name| {
-            !name.is_empty()
-                && !name.contains('/')
-                && !name.contains('\\')
-                && !name.contains(':')
-                && *name != "."
-                && *name != ".."
-                && !name.eq_ignore_ascii_case("dll_mod_loader.dll")
-        })
-        .map(str::to_owned)
-        .collect()
-}
-
-/// The library in the `early` folder (or listed in `dll_loader.txt`) of a mod in `mods_dir`
-/// that has the name of `file`, with either ending: the same mod twice would change the game
-/// twice. A mod that is turned off loads nothing, so it does not count.
+/// The library in the `early` folder of a mod in `mods_dir` that has the name of `file`, with either ending: the same mod
+/// twice would change the game twice. A mod that is turned off loads nothing, so it does not count.
 pub fn also_in_mod(file: &Path, mods_dir: &Path) -> Option<PathBuf> {
     let stem = |path: &Path| path.file_stem().map(|s| s.to_string_lossy().to_lowercase());
-    let target = stem(file);
     let mut mods: Vec<_> = std::fs::read_dir(mods_dir).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
     mods.sort();
     let state = std::fs::read_to_string(mods_dir.join(".pengvin/state.toml")).unwrap_or_default();
@@ -86,20 +65,7 @@ pub fn also_in_mod(file: &Path, mods_dir: &Path) -> Option<PathBuf> {
         let own = std::fs::read_to_string(dir.join("mod.toml")).unwrap_or_default();
         ini_value(&state, "enabled", &name).or_else(|| ini_value(&own, "", "enabled")) != Some("false")
     });
-    for dir in &mods {
-        if let Some(hit) = libraries(&dir.join("early")).into_iter().find(|other| stem(other) == target) {
-            return Some(hit);
-        }
-        if let Ok(text) = std::fs::read_to_string(dir.join("dll_loader.txt")) {
-            for entry in dll_loader_entries(&text) {
-                let candidate = dir.join(&entry);
-                if candidate.is_file() && stem(&candidate) == target {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    None
+    mods.iter().flat_map(|dir| libraries(&dir.join("early"))).find(|other| stem(other) == stem(file))
 }
 
 /// A library that [`load`] loaded.
@@ -129,9 +95,9 @@ pub fn set_program(name: Option<&str>) -> bool {
     return name.is_none();
 }
 
-/// Loads `file`, a full path, for the life of the process, returning the module handle.
+/// Loads `file`, a full path, for the life of the process.
 #[cfg(windows)]
-pub fn load_module(file: &Path) -> std::io::Result<*mut std::ffi::c_void> {
+pub fn load(file: &Path) -> std::io::Result<Loaded> {
     use std::os::windows::ffi::OsStrExt;
     /// The folders of the library itself and of Windows, not the current one.
     const LIBRARY_FOLDER_AND_DEFAULT: u32 = 0x100 | 0x1000;
@@ -143,18 +109,6 @@ pub fn load_module(file: &Path) -> std::io::Result<*mut std::ffi::c_void> {
     if module.is_null() {
         return Err(std::io::Error::last_os_error());
     }
-    Ok(module)
-}
-
-#[cfg(not(windows))]
-pub fn load_module(_: &Path) -> std::io::Result<*mut std::ffi::c_void> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a Windows library"))
-}
-
-/// Loads `file`, a full path, for the life of the process.
-#[cfg(windows)]
-pub fn load(file: &Path) -> std::io::Result<Loaded> {
-    let module = load_module(file)?;
     // SAFETY: a loaded module, which nothing unloads, and a NUL-terminated name.
     Ok(Loaded { vise_plugin: !unsafe { GetProcAddress(module, c"vise_plugin_init".as_ptr()) }.is_null() })
 }
@@ -229,27 +183,6 @@ mod tests {
         std::fs::write(mods.join(".pengvin/state.toml"), "[enabled]\nother = true\n").unwrap();
         std::fs::write(mods.join("homestead/mod.toml"), "name = \"Homestead\"\nenabled = false\n").unwrap();
         assert_eq!(also_in_mod(Path::new("homestead.dll"), &mods), None);
-        fs::remove_dir_all(mods).unwrap();
-    }
-
-    #[test]
-    fn dll_loader_entries_preserves_order_and_filters_unsafe_names() {
-        let text = "\u{feff}# header\nzeta.dll # first\n\nalpha.asi\n../escape.dll\nsub\\evil.dll\ndll_mod_loader.dll\nC:\\x.dll\n";
-        assert_eq!(dll_loader_entries(text), ["zeta.dll", "alpha.asi"]);
-    }
-
-    #[test]
-    fn also_in_mod_sees_dll_loader_packages_and_respects_enabled() {
-        let mods = folder("dll-loader");
-        let pkg = mods.join("wrapped");
-        fs::create_dir_all(&pkg).unwrap();
-        let lib = pkg.join("CustomMod.dll");
-        fs::write(&lib, "x").unwrap();
-        fs::write(pkg.join("dll_loader.txt"), "# order\nCustomMod.dll\n").unwrap();
-        assert_eq!(also_in_mod(Path::new("custommod.asi"), &mods), Some(lib));
-        fs::create_dir_all(mods.join(".pengvin")).unwrap();
-        fs::write(mods.join(".pengvin/state.toml"), "[enabled]\nwrapped = false\n").unwrap();
-        assert_eq!(also_in_mod(Path::new("custommod.dll"), &mods), None);
         fs::remove_dir_all(mods).unwrap();
     }
 

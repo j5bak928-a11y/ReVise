@@ -749,7 +749,7 @@ namespace ReVISEApp
             ScanPackagesFolder(Path.Combine(dataDir, @"packages\disabled"), false, list, lastRun);
 
             // 6. Other WingVIn native mods in mods/<id>/mod.toml (skipping vise itself)
-            ScanWingVInMods(modsDir, list, seenStems);
+            ScanWingVInMods(modsDir, list);
 
             // 7. Detect clashes (Native Quit + Outfitters, or duplicate mod in early + user-plugins)
             bool owsActive = list.Any(m => m.Id == "leonida-outfitters" && m.Enabled);
@@ -1039,7 +1039,7 @@ namespace ReVISEApp
             catch { }
         }
 
-        private static void ScanWingVInMods(string modsDir, List<ModEntry> list, Dictionary<string, List<string>> seenStems)
+        private static void ScanWingVInMods(string modsDir, List<ModEntry> list)
         {
             if (!Directory.Exists(modsDir)) return;
             string statePath = Path.Combine(modsDir, @".pengvin\state.toml");
@@ -1058,17 +1058,9 @@ namespace ReVISEApp
                     Match nm = Regex.Match(text, @"(?m)^\s*name\s*=\s*""([^""]+)""");
                     Match vm = Regex.Match(text, @"(?m)^\s*version\s*=\s*""([^""]+)""");
                     Match dm = Regex.Match(text, @"(?m)^\s*description\s*=\s*""([^""]+)""");
-                    Match lm = Regex.Match(text, @"(?m)^\s*library\s*=\s*""([^""]+)""");
-                    string manifestPath = Path.Combine(sub.FullName, "dll_loader.txt");
-                    bool isDllShim = (lm.Success && lm.Groups[1].Value.Equals("dll_mod_loader.dll", StringComparison.OrdinalIgnoreCase))
-                                     || File.Exists(manifestPath);
 
                     bool on;
-                    if (!enabledMap.TryGetValue(id, out on))
-                    {
-                        Match em = Regex.Match(text, @"(?m)^\s*enabled\s*=\s*(true|false)");
-                        on = em.Success && em.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
-                    }
+                    if (!enabledMap.TryGetValue(id, out on)) on = false;
 
                     ModEntry entry = new ModEntry();
                     entry.Id = "wingvin:" + id.ToLowerInvariant();
@@ -1076,8 +1068,8 @@ namespace ReVISEApp
                     entry.Name = nm.Success ? nm.Groups[1].Value : NiceModName(id);
                     entry.Version = vm.Success ? vm.Groups[1].Value : null;
                     entry.Description = dm.Success ? dm.Groups[1].Value : null;
-                    entry.Category = isDllShim ? ModCategory.Early : ModCategory.WingVInMod;
-                    entry.CategoryLabel = isDllShim ? "DLL mod" : "WingVIn Mod";
+                    entry.Category = ModCategory.WingVInMod;
+                    entry.CategoryLabel = "WingVIn Mod";
                     entry.PrimaryPath = sub.FullName;
                     entry.FolderPath = sub.FullName;
                     entry.Enabled = on;
@@ -1085,28 +1077,7 @@ namespace ReVISEApp
                     entry.CanRemove = true;
                     entry.Status = ModStatus.Ready;
                     entry.StatusLabel = "Ready";
-                    entry.Reason = isDllShim
-                        ? (on ? "Loaded via ReVISE DLL shim." : "Turned off in WingVIn.")
-                        : (on ? "Enabled in WingVIn." : "Turned off in WingVIn.");
-                    if (isDllShim && on && File.Exists(manifestPath) && seenStems != null)
-                    {
-                        foreach (string rawLine in File.ReadAllLines(manifestPath))
-                        {
-                            string line = rawLine.TrimStart('\uFEFF').Split('#')[0].Trim();
-                            if (string.IsNullOrEmpty(line) || line.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) continue;
-                            if (line.Equals("dll_mod_loader.dll", StringComparison.OrdinalIgnoreCase)) continue;
-                            string stem = Path.GetFileNameWithoutExtension(line);
-                            if (string.IsNullOrEmpty(stem)) continue;
-                            List<string> places;
-                            if (!seenStems.TryGetValue(stem, out places))
-                            {
-                                places = new List<string>();
-                                seenStems[stem] = places;
-                            }
-                            string label = "mods\\" + sub.Name;
-                            if (!places.Contains(label)) places.Add(label);
-                        }
-                    }
+                    entry.Reason = on ? "Enabled in WingVIn." : "Turned off in WingVIn.";
                     list.Add(entry);
                 }
             }
