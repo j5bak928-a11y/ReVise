@@ -69,9 +69,9 @@ inline constexpr std::size_t max_relative_path_bytes = 512u;
 // strict tier below; game-asset subsystem dirs (`stream/`, `textures/`,
 // `patches/`, `overrides/`, `tables/`, `ranges/`) use the asset tier so 3D models, textures and patch
 // suites fit cleanly in a single package folder.
-inline constexpr std::size_t max_package_files = 256u;
+inline constexpr std::size_t max_package_files = 2048u;
 inline constexpr std::uintmax_t max_package_bytes = 32ull * 1024ull * 1024ull;
-inline constexpr std::size_t max_package_scan_entries = 1024u;
+inline constexpr std::size_t max_package_scan_entries = 8192u;
 inline constexpr std::size_t max_package_asset_files = 4096u;
 inline constexpr std::uintmax_t max_package_asset_bytes = 2ull * 1024ull * 1024ull * 1024ull;
 inline constexpr std::size_t max_package_asset_scan_entries = 16384u;

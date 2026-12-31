@@ -10509,6 +10509,7 @@ struct Runtime {
     std::map<std::u8string, bool> oversized_reported;
     std::shared_ptr<DevBridgeState> dev_bridge = std::make_shared<DevBridgeState>();
     std::map<std::u8string, bool> package_oversized_reported;
+    std::string pending_package_skip_notice;
 };
 
 int Script::input_mods_key(lua_State* vm)
@@ -19453,6 +19454,21 @@ void VISE_CALL Runtime::tick(void* userdata, double dt) noexcept
         image_base = image.base_address;
     vise::luau::set_pad_game_image_base(image_base);
     vise::luau::poll_pad_backend();
+    if (!runtime->pending_package_skip_notice.empty()) {
+        std::string json = "{\"message\":\"";
+        for (const unsigned char c : runtime->pending_package_skip_notice) {
+            if (c == '\\' || c == '"') {
+                json.push_back('\\');
+                json.push_back(static_cast<char>(c));
+            } else if (c >= 0x20u) {
+                json.push_back(static_cast<char>(c));
+            }
+        }
+        json += "\"}";
+        runtime->pending_package_skip_notice.clear();
+        (void)runtime->host.emit_event("vise.luau.package_skipped", json,
+                                       VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+    }
     runtime->tick_locked(dt);
 }
 
@@ -19771,10 +19787,21 @@ static vise_status_t watch_scripts(vise_str_view_t directory, vise_str_view_t ro
         std::optional<vise::luau::PackageWatch> packages;
         std::set<std::u8string> shadowed_flat;
 
+        std::size_t skipped_packages = 0u;
+        std::string first_skip_line;
         if (packages_present) {
             Runtime* raw = runtime.get();
             packages.emplace(packages_dir, limits.max_source_bytes,
-                             [raw](std::string_view line) { raw->host.log(VISE_LOG_WARN, line); });
+                             [raw, &skipped_packages, &first_skip_line](std::string_view line) {
+                                 raw->host.log(VISE_LOG_WARN, line);
+                                 if (line.find(" skipped: ") != std::string_view::npos) {
+                                     ++skipped_packages;
+                                     if (first_skip_line.empty()) {
+                                         first_skip_line.assign(line.data(),
+                                                                std::min<std::size_t>(line.size(), 160u));
+                                     }
+                                 }
+                             });
             for (const auto& package : packages->packages()) {
                 const std::string flat = package.id + ".luau";
                 shadowed_flat.insert(flat_shadow_key(std::u8string_view(
@@ -19811,6 +19838,15 @@ static vise_status_t watch_scripts(vise_str_view_t directory, vise_str_view_t ro
         runtime->queued_storage.set_max_bytes(limits.max_storage_bytes);
         runtime->directory.emplace(std::move(directory_watch));
         runtime->packages = std::move(packages);
+        if (skipped_packages > 0u) {
+            if (skipped_packages == 1u) {
+                runtime->pending_package_skip_notice = first_skip_line + " (see vise.log)";
+            } else {
+                runtime->pending_package_skip_notice =
+                    "Skipped " + std::to_string(skipped_packages) +
+                    " Luau packages (see vise.log): " + first_skip_line;
+            }
+        }
         return VISE_OK;
     } catch (const std::bad_alloc&) {
         return VISE_ERR_OUT_OF_MEMORY;

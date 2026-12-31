@@ -53,6 +53,7 @@ struct PluginRuntime {
     const vise_host_api_v1* host = nullptr;
     vise_handle_t tick_handle{};
     vise_handle_t open_event{};
+    vise_handle_t package_skip_event{};
     bool overlay_started = false;
 
     vise_menu::Trainer trainer;
@@ -240,6 +241,43 @@ void VISE_CALL on_open_request(void* user, vise_str_view_t, vise_str_view_t) {
     }
 }
 
+void VISE_CALL on_package_skipped(void* user, vise_str_view_t, vise_str_view_t payload_json) {
+    auto* rt = static_cast<PluginRuntime*>(user);
+    if (rt == nullptr) {
+        return;
+    }
+    std::string msg = "A Luau package was skipped — check vise.log";
+    if (payload_json.data != nullptr && payload_json.len > 0u) {
+        const std::string_view sv(payload_json.data, payload_json.len);
+        const std::string_view key = "\"message\":\"";
+        const auto pos = sv.find(key);
+        if (pos != std::string_view::npos) {
+            std::string extracted;
+            for (std::size_t i = pos + key.size(); i < sv.size(); ++i) {
+                if (sv[i] == '\\' && i + 1u < sv.size()) {
+                    extracted.push_back(sv[++i]);
+                } else if (sv[i] == '"') {
+                    break;
+                } else {
+                    extracted.push_back(sv[i]);
+                }
+            }
+            if (!extracted.empty()) {
+                msg = std::move(extracted);
+            }
+        }
+    }
+    try {
+        std::lock_guard<std::mutex> lk(rt->ui_bridge_mutex);
+        if (rt->pending_toasts.size() >= 8u) {
+            rt->pending_toasts.pop_front();
+        }
+        rt->pending_toasts.push_back(std::move(msg));
+        vise_menu::global_overlay_input_state().set_fast_hud_poll(true);
+    } catch (...) {
+    }
+}
+
 void VISE_CALL on_script_tick(void* user, double dt_seconds) {
     auto* rt = static_cast<PluginRuntime*>(user);
     if (rt == nullptr) {
@@ -418,6 +456,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
                                                     std::move(on_overlay_exit), host);
             if (rt->overlay_started) {
                 (void)api.subscribe_event("vise.menu.open", &on_open_request, rt.get(), &rt->open_event);
+                (void)api.subscribe_event("vise.luau.package_skipped", &on_package_skipped, rt.get(),
+                                          &rt->package_skip_event);
                 std::string reason_suffix;
                 if (const char* reason = rt->overlay.backend_reason(); reason != nullptr && reason[0] != '\0') {
                     reason_suffix = std::string(" [") + reason + "]";
@@ -491,6 +531,9 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host) {
             vise::Host api(active_host);
             if (vise_handle_valid(rt->open_event)) {
                 (void)api.unsubscribe_event(rt->open_event);
+            }
+            if (vise_handle_valid(rt->package_skip_event)) {
+                (void)api.unsubscribe_event(rt->package_skip_event);
             }
             if (vise_handle_valid(rt->tick_handle)) {
                 api.unregister_tick(rt->tick_handle);
