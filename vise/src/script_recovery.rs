@@ -31,7 +31,7 @@ pub fn recover(stage: &Path, own: &Path, data: &Path, mods: &Path) -> io::Result
     // Those switched off last, so that of two of one name the one in use keeps the name.
     left.sort_by_key(|rel| (rel.starts_with(DISABLED), rel.clone()));
 
-    let mut known = vec![own.to_path_buf()];
+    let mut known = vec![own.to_path_buf(), mods.join("vise").join("windows").join("scripts")];
     if !left.is_empty() {
         for entry in fs::read_dir(mods)? {
             known.push(entry?.path().join("scripts"));

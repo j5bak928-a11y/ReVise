@@ -50,6 +50,9 @@ struct Staged {
     /// The player's own folder. Any other folder's file of the same name is used instead, so an old copy of a `lib`
     /// module there does not take the place of the one an update brought.
     own: Option<PathBuf>,
+    /// VISE's Windows companion scripts folder (`mods/vise/windows/scripts`), where Windows `.asi` plugins write
+    /// `.luau` scripts at runtime. Lowest priority so it never hides a mod's or the player's file, and `.luau`-only.
+    companion: Option<PathBuf>,
     /// In the order they were added; of two files of one name, the later folder's is used.
     dirs: Vec<PathBuf>,
     files: HashMap<PathBuf, Source>,
@@ -70,6 +73,14 @@ impl Staged {
         if let Some(dir) = &self.own {
             complete &= scan(dir, dir, &mut own).is_ok();
         }
+        let mut companion = HashMap::new();
+        if let Some(dir) = &self.companion {
+            match scan_filtered(dir, dir, &mut companion, is_luau) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => complete = false,
+            }
+        }
         for dir in &self.dirs {
             complete &= scan(dir, dir, &mut found).is_ok();
         }
@@ -79,6 +90,9 @@ impl Staged {
         changes.hidden = hidden.difference(&self.hidden).cloned().collect();
         self.hidden = hidden;
         for (rel, source) in own {
+            found.entry(rel).or_insert(source);
+        }
+        for (rel, source) in companion {
             found.entry(rel).or_insert(source);
         }
 
@@ -128,9 +142,22 @@ impl Staged {
     }
 }
 
+fn is_luau(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("luau"))
+}
+
 /// Adds every regular file below `dir` to `found`, by its path from `root`. Links are left out, as they may point
 /// anywhere.
 fn scan(root: &Path, dir: &Path, found: &mut HashMap<PathBuf, Source>) -> io::Result<()> {
+    scan_filtered(root, dir, found, |_| true)
+}
+
+fn scan_filtered(
+    root: &Path,
+    dir: &Path,
+    found: &mut HashMap<PathBuf, Source>,
+    include: fn(&Path) -> bool,
+) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         let Ok(rel) = path.strip_prefix(root) else {
@@ -141,8 +168,8 @@ fn scan(root: &Path, dir: &Path, found: &mut HashMap<PathBuf, Source>) -> io::Re
         }
         let meta = fs::symlink_metadata(&path)?;
         if meta.is_dir() {
-            scan(root, &path, found)?;
-        } else if meta.is_file() {
+            scan_filtered(root, &path, found, include)?;
+        } else if meta.is_file() && include(&path) {
             let stamp = Stamp { modified: meta.modified().ok(), len: meta.len() };
             let rel = rel.to_path_buf();
             found.insert(rel, Source { path, stamp });
@@ -272,6 +299,23 @@ impl ScriptSync {
         };
         self.shared.tell(&changes, true);
         Ok(())
+    }
+
+    /// Watches VISE's Windows companion scripts folder (`mods/vise/windows/scripts`) for `.luau` scripts written by
+    /// plugins at runtime. It may not exist yet. Files there never hide a mod's or the player's scripts.
+    pub fn set_companion_dir(&self, dir: &Path) {
+        let changes = {
+            let mut staged = lock(&self.shared.staged);
+            staged.companion = Some(dir.to_path_buf());
+            staged.sync(&self.shared.stage, false)
+        };
+        self.shared.tell(&changes, true);
+    }
+
+    /// Copies any new or changed files immediately without waiting for them to settle across two background scans.
+    pub fn sync_now(&self) {
+        let changes = lock(&self.shared.staged).sync(&self.shared.stage, false);
+        self.shared.tell(&changes, false);
     }
 
     /// Starts watching the folders for changes.
@@ -510,5 +554,42 @@ mod tests {
         }
         sync.stop();
         assert!(lock(&sync.thread).is_none());
+    }
+
+    #[test]
+    fn companion_dir_watches_luau_only_at_lowest_priority() {
+        let f = Folders::new();
+        let sync = ScriptSync::new(f.path("stage"), Box::new(|_, _| {}));
+        let companion = f.path("windows/scripts");
+        assert!(!companion.exists());
+        sync.set_companion_dir(&companion);
+
+        // Missing companion dir must not block staging or removing normal scripts.
+        f.write("one/mod.luau", "mod");
+        f.write("own/user.luau", "user");
+        assert!(sync.add_dir(&f.path("one")));
+        sync.set_own_dir(&f.path("own")).unwrap();
+        assert_eq!(f.read("stage/mod.luau").as_deref(), Some("mod"));
+        assert_eq!(f.read("stage/user.luau").as_deref(), Some("user"));
+
+        // Plugin creates windows/scripts later and writes scripts + assets.
+        f.write("windows/scripts/vicegarage.luau", "vg");
+        f.write("windows/scripts/vicegarage/helper.luau", "helper");
+        f.write("windows/scripts/vicegarage/icon.png", "png");
+        f.write("windows/scripts/mod.luau", "shadowed-mod");
+        f.write("windows/scripts/user.luau", "shadowed-user");
+        sync.sync_now();
+
+        assert_eq!(f.read("stage/vicegarage.luau").as_deref(), Some("vg"));
+        assert_eq!(f.read("stage/vicegarage/helper.luau").as_deref(), Some("helper"));
+        assert!(!f.path("stage/vicegarage/icon.png").exists());
+        assert_eq!(f.read("stage/mod.luau").as_deref(), Some("mod"));
+        assert_eq!(f.read("stage/user.luau").as_deref(), Some("user"));
+
+        // Deleting a companion script removes its staged copy cleanly.
+        fs::remove_file(f.path("windows/scripts/vicegarage.luau")).unwrap();
+        sync.sync_now();
+        assert!(!f.path("stage/vicegarage.luau").exists());
+        assert_eq!(f.read("stage/vicegarage/helper.luau").as_deref(), Some("helper"));
     }
 }

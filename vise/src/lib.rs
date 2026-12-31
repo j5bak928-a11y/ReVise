@@ -693,6 +693,9 @@ impl NativeMod for ViseMod {
             Ok(()) => host.log(LogLevel::Info, &format!("vise: your own Luau scripts go in {}", own_scripts.display())),
             Err(err) => host.log(LogLevel::Warn, &format!("vise: no scripts from {}: {err}", own_scripts.display())),
         }
+        // Windows plugins (e.g. ViceGarage) write runtime .luau scripts beside vise_core.dll.
+        let companion_scripts = PathBuf::from(host.mod_dir()).join("windows").join("scripts");
+        scripts.set_companion_dir(&companion_scripts);
 
         // The player's own plugins: loaded as they are, after those of installed mods.
         let own_plugins = data_dir.join("user-plugins");
@@ -720,6 +723,8 @@ impl NativeMod for ViseMod {
         if !ok {
             return Err("pengvin_vise_init failed".to_owned());
         }
+        // Pick up any .luau scripts that Windows plugins wrote into windows/scripts during init right away.
+        scripts.sync_now();
         if let Err(err) = scripts.start() {
             host.log(LogLevel::Warn, &format!("vise: edited scripts will not reload: {err}"));
         }
