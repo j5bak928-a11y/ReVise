@@ -410,16 +410,21 @@ void load_native_folders() noexcept
                     continue;
                 }
 #ifdef _WIN32
+                wingvin_d3d12_note_mod_binary(file.c_str());
                 // A plugin with hooks of its own looks for free memory near the title itself, and by now there is
                 // none: 512 KiB of what VISE kept.
                 for (int i = 0; i < 4; ++i)
                     (void)wingvin_near_give();
 #endif
+                const auto load_t0 = std::chrono::steady_clock::now();
                 const auto result = g_plugin_manager->load_plugin(
                     file, {folder.dir, std::filesystem::path(g_mod_dir) / "windows"}, false);
+                const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - load_t0).count();
                 if (result.status == VISE_OK) {
                     g_native_folder_files.add(file);
-                    log_unfiltered(VISE_LOG_INFO, "loaded plugin " + label);
+                    log_unfiltered(VISE_LOG_INFO,
+                                   "loaded plugin " + label + " (" + std::to_string(load_ms) + " ms)");
                 } else
                     log_unfiltered(VISE_LOG_ERROR, "plugin " + label + ": " + result.message);
             }
@@ -449,7 +454,10 @@ void load_native_plugins(const std::filesystem::path& plugins_dir)
     if (!std::filesystem::is_directory(plugins_dir, plugins_ec) || plugins_ec)
         log_unfiltered(VISE_LOG_WARN, "plugins directory unavailable: '" + path_utf8(plugins_dir) + "'");
 
+    const auto dir_t0 = std::chrono::steady_clock::now();
     const auto report = manager.load_directory(plugins_dir);
+    const auto dir_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - dir_t0).count();
     for (const auto& plugin_name : manager.loaded_names())
         log_unfiltered(VISE_LOG_INFO, "loaded plugin '" + plugin_name + "'");
     for (const auto& plain_name : report.plain) {
@@ -462,7 +470,8 @@ void load_native_plugins(const std::filesystem::path& plugins_dir)
     log_unfiltered(VISE_LOG_INFO,
                    "plugin directory load complete: loaded=" + std::to_string(report.loaded) +
                        ", failed=" + std::to_string(report.failures.size()) +
-                       ", plain=" + std::to_string(report.plain.size()));
+                       ", plain=" + std::to_string(report.plain.size()) +
+                       " (" + std::to_string(dir_ms) + " ms)");
 
     // The plugins of VISE packages (packages/<id>/vise.mod.json), as core_dll.cpp loads them after the flat ones.
     if (!g_data_dir.empty()) {

@@ -6822,17 +6822,38 @@ std::vector<vise::core::DevBridgePluginInfo> dev_bridge_plugins()
 #ifdef _WIN32
 std::atomic<bool> g_d3d12_bridge_enabled{false};
 
-bool read_d3d12_bridge_opt_in(const std::filesystem::path& ini_path) noexcept
+enum class D3D12BridgeMode { Auto, ForceOn, ForceOff };
+
+struct D3D12BridgeConfig {
+    D3D12BridgeMode mode = D3D12BridgeMode::Auto;
+    bool prefer_hardware = false;
+};
+
+D3D12BridgeConfig read_d3d12_bridge_config(const std::filesystem::path& ini_path) noexcept
 {
+    D3D12BridgeConfig cfg{};
     if (const char* env = std::getenv("REVISE_D3D12_BRIDGE")) {
-        if (env[0] != '\0' && std::strcmp(env, "0") != 0 && _stricmp(env, "false") != 0)
-            return true;
+        if (env[0] != '\0') {
+            if (std::strcmp(env, "0") == 0 || _stricmp(env, "false") == 0 ||
+                _stricmp(env, "off") == 0 || _stricmp(env, "no") == 0) {
+                cfg.mode = D3D12BridgeMode::ForceOff;
+                return cfg;
+            }
+            if (_stricmp(env, "auto") == 0) {
+                cfg.mode = D3D12BridgeMode::Auto;
+            } else {
+                cfg.mode = D3D12BridgeMode::ForceOn;
+                if (_stricmp(env, "hardware") == 0)
+                    cfg.prefer_hardware = true;
+            }
+            return cfg;
+        }
     }
     if (ini_path.empty())
-        return false;
+        return cfg;
     std::ifstream f(ini_path);
     if (!f)
-        return false;
+        return cfg;
     std::string line;
     while (std::getline(f, line)) {
         auto pos = line.find('#');
@@ -6850,12 +6871,37 @@ bool read_d3d12_bridge_opt_in(const std::filesystem::path& ini_path) noexcept
         trim(key);
         trim(val);
         if (_stricmp(key.c_str(), "d3d12_bridge") == 0) {
-            return _stricmp(val.c_str(), "true") == 0 || val == "1" ||
-                   _stricmp(val.c_str(), "yes") == 0 || _stricmp(val.c_str(), "on") == 0 ||
-                   _stricmp(val.c_str(), "warp") == 0 || _stricmp(val.c_str(), "hardware") == 0;
+            if (_stricmp(val.c_str(), "false") == 0 || val == "0" ||
+                _stricmp(val.c_str(), "no") == 0 || _stricmp(val.c_str(), "off") == 0) {
+                cfg.mode = D3D12BridgeMode::ForceOff;
+            } else if (_stricmp(val.c_str(), "auto") == 0) {
+                cfg.mode = D3D12BridgeMode::Auto;
+            } else if (_stricmp(val.c_str(), "true") == 0 || val == "1" ||
+                       _stricmp(val.c_str(), "yes") == 0 || _stricmp(val.c_str(), "on") == 0 ||
+                       _stricmp(val.c_str(), "warp") == 0) {
+                cfg.mode = D3D12BridgeMode::ForceOn;
+            } else if (_stricmp(val.c_str(), "hardware") == 0) {
+                cfg.mode = D3D12BridgeMode::ForceOn;
+                cfg.prefer_hardware = true;
+            }
         }
     }
-    return false;
+    return cfg;
+}
+
+void scan_dir_for_d3d12_mods(const std::filesystem::path& dir) noexcept
+{
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec) || ec)
+        return;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) continue;
+        std::wstring ext = entry.path().extension().wstring();
+        for (wchar_t& c : ext)
+            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        if (ext == L".asi" || ext == L".dll")
+            wingvin_d3d12_note_mod_binary(entry.path().c_str());
+    }
 }
 #endif
 
@@ -6932,12 +6978,19 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
         wingvin_plugins_watch(
             std::filesystem::path(std::u8string(g_mod_dir.begin(), g_mod_dir.end())).parent_path().c_str(),
             [](const char* text) { vise_log_sink(nullptr, VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)}); });
-    g_d3d12_bridge_enabled.store(read_d3d12_bridge_opt_in(g_core_config_path), std::memory_order_release);
-    if (g_d3d12_bridge_enabled.load(std::memory_order_acquire)) {
+    const D3D12BridgeConfig d3d12_cfg = read_d3d12_bridge_config(g_core_config_path);
+    g_d3d12_bridge_enabled.store(d3d12_cfg.mode != D3D12BridgeMode::ForceOff, std::memory_order_release);
+    if (d3d12_cfg.mode != D3D12BridgeMode::ForceOff) {
         wingvin_d3d12_init([](int warn, const char* text) {
             if (text)
                 vise_log_sink(nullptr, warn ? VISE_LOG_WARN : VISE_LOG_INFO, vise_str_view_t{text, std::strlen(text)});
         });
+        wingvin_d3d12_set_require_mod_import(d3d12_cfg.mode == D3D12BridgeMode::Auto ? 1 : 0);
+        wingvin_d3d12_set_prefer_hardware(d3d12_cfg.prefer_hardware ? 1 : 0);
+        if (d3d12_cfg.mode == D3D12BridgeMode::Auto && !g_data_dir.empty()) {
+            const std::filesystem::path data_p(std::u8string(g_data_dir.begin(), g_data_dir.end()));
+            scan_dir_for_d3d12_mods(data_p / "early");
+        }
         if (const pengvin_host_api_t* gext = PENGVIN_VISE_HOST_WITH(gpu_ext);
             gext && gext->gpu_ext.set_external_overlay) {
             gext->gpu_ext.set_external_overlay(gext->gpu_ext.ctx, &wingvin_d3d12_provide_frame, 0u);

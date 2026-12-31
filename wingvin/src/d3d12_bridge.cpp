@@ -48,6 +48,9 @@ struct BridgeState {
     std::atomic<uint32_t> wanted_h{720u};
     std::atomic<bool> started{false};
     std::atomic<bool> stopping{false};
+    std::atomic<bool> require_mod_import{true};
+    std::atomic<bool> prefer_hardware{false};
+    std::atomic<bool> saw_d3d12_mod{false};
     std::atomic<uint64_t> last_probe_tick{0u};
 
     std::mutex start_mutex;
@@ -191,10 +194,12 @@ struct D3D12Context {
         if (FAILED(pCreateFactory2(0u, __uuidof(IDXGIFactory4), reinterpret_cast<void**>(&factory))) || !factory)
             return false;
 
-        // Prefer WARP software adapter by default so an opted-in D3D12 bridge cannot collide
+        // Prefer WARP software adapter by default so the D3D12 bridge cannot collide
         // with AMD FSR / NVIDIA DLSS frame generation on the hardware GPU driver.
         const char* mode = std::getenv("REVISE_D3D12_BRIDGE");
-        const bool prefer_hardware = (mode && _stricmp(mode, "hardware") == 0);
+        const bool prefer_hardware =
+            g_bridge.prefer_hardware.load(std::memory_order_acquire) ||
+            (mode && _stricmp(mode, "hardware") == 0);
         HRESULT hr = E_FAIL;
         if (prefer_hardware) {
             hr = pCreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
@@ -467,6 +472,187 @@ extern "C" void wingvin_d3d12_init(wingvin_d3d12_log_fn log_fn)
     g_bridge.log_fn.store(log_fn, std::memory_order_release);
 }
 
+extern "C" void wingvin_d3d12_set_require_mod_import(int require_mod_import)
+{
+    g_bridge.require_mod_import.store(require_mod_import != 0, std::memory_order_release);
+}
+
+extern "C" void wingvin_d3d12_set_prefer_hardware(int prefer_hardware)
+{
+    g_bridge.prefer_hardware.store(prefer_hardware != 0, std::memory_order_release);
+}
+
+namespace {
+
+bool read_at(HANDLE file, uint64_t offset, void* out, DWORD len) noexcept
+{
+    LARGE_INTEGER li{};
+    li.QuadPart = static_cast<LONGLONG>(offset);
+    if (!SetFilePointerEx(file, li, nullptr, FILE_BEGIN))
+        return false;
+    DWORD read = 0u;
+    return ReadFile(file, out, len, &read, nullptr) && read == len;
+}
+
+bool rva_to_offset(uint32_t rva, const std::vector<IMAGE_SECTION_HEADER>& secs, uint64_t file_size,
+                   uint64_t& out) noexcept
+{
+    for (const auto& s : secs) {
+        const uint32_t span = (std::max)(s.Misc.VirtualSize, s.SizeOfRawData);
+        if (rva >= s.VirtualAddress && rva - s.VirtualAddress < span) {
+            const uint64_t delta = static_cast<uint64_t>(rva - s.VirtualAddress);
+            if (delta >= s.SizeOfRawData)
+                return false;
+            const uint64_t off = static_cast<uint64_t>(s.PointerToRawData) + delta;
+            if (off >= file_size)
+                return false;
+            out = off;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_d3d12_dll_name(const char* name) noexcept
+{
+    if (!name) return false;
+    return _stricmp(name, "d3d12.dll") == 0 || _stricmp(name, "d3d12core.dll") == 0;
+}
+
+bool read_dll_name(HANDLE file, uint32_t name_rva, const std::vector<IMAGE_SECTION_HEADER>& secs,
+                   uint64_t file_size, char (&buf)[64]) noexcept
+{
+    uint64_t off = 0u;
+    if (!rva_to_offset(name_rva, secs, file_size, off))
+        return false;
+    const DWORD to_read = static_cast<DWORD>((std::min<uint64_t>)(sizeof(buf) - 1u, file_size - off));
+    if (to_read == 0u) return false;
+    std::memset(buf, 0, sizeof(buf));
+    if (!read_at(file, off, buf, to_read))
+        return false;
+    buf[to_read] = '\0';
+    return true;
+}
+
+} // namespace
+
+extern "C" int wingvin_d3d12_mod_imports_d3d12(const wchar_t* path)
+{
+    if (!path || !*path) return 0;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return 0;
+    LARGE_INTEGER fsz{};
+    bool found = false;
+    if (GetFileSizeEx(file, &fsz) && fsz.QuadPart >= static_cast<LONGLONG>(sizeof(IMAGE_DOS_HEADER))) {
+        const uint64_t file_size = static_cast<uint64_t>(fsz.QuadPart);
+        IMAGE_DOS_HEADER dos{};
+        if (read_at(file, 0u, &dos, sizeof(dos)) && dos.e_magic == IMAGE_DOS_SIGNATURE && dos.e_lfanew >= 0) {
+            const uint64_t nt_off = static_cast<uint64_t>(dos.e_lfanew);
+            uint32_t sig = 0u;
+            IMAGE_FILE_HEADER fh{};
+            if (nt_off + 4u + sizeof(fh) <= file_size && read_at(file, nt_off, &sig, 4u) &&
+                sig == IMAGE_NT_SIGNATURE && read_at(file, nt_off + 4u, &fh, sizeof(fh)) &&
+                fh.NumberOfSections > 0u && fh.NumberOfSections <= 96u) {
+                const uint64_t opt_off = nt_off + 4u + sizeof(fh);
+                uint16_t magic = 0u;
+                IMAGE_DATA_DIRECTORY dirs[IMAGE_NUMBEROF_DIRECTORY_ENTRIES]{};
+                bool ok_opt = false;
+                if (opt_off + sizeof(uint16_t) <= file_size && read_at(file, opt_off, &magic, sizeof(magic))) {
+                    if (magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC && fh.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER64)) {
+                        IMAGE_OPTIONAL_HEADER64 oh{};
+                        if (opt_off + sizeof(oh) <= file_size && read_at(file, opt_off, &oh, sizeof(oh))) {
+                            std::memcpy(dirs, oh.DataDirectory, sizeof(dirs));
+                            ok_opt = true;
+                        }
+                    } else if (magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC && fh.SizeOfOptionalHeader >= sizeof(IMAGE_OPTIONAL_HEADER32)) {
+                        IMAGE_OPTIONAL_HEADER32 oh{};
+                        if (opt_off + sizeof(oh) <= file_size && read_at(file, opt_off, &oh, sizeof(oh))) {
+                            std::memcpy(dirs, oh.DataDirectory, sizeof(dirs));
+                            ok_opt = true;
+                        }
+                    }
+                }
+                const uint64_t sec_off = opt_off + fh.SizeOfOptionalHeader;
+                if (ok_opt && sec_off + static_cast<uint64_t>(fh.NumberOfSections) * sizeof(IMAGE_SECTION_HEADER) <= file_size) {
+                    std::vector<IMAGE_SECTION_HEADER> secs(fh.NumberOfSections);
+                    if (read_at(file, sec_off, secs.data(),
+                                static_cast<DWORD>(secs.size() * sizeof(IMAGE_SECTION_HEADER)))) {
+                        // Regular imports (entry 1)
+                        const auto& imp = dirs[IMAGE_DIRECTORY_ENTRY_IMPORT];
+                        if (imp.VirtualAddress != 0u && imp.Size >= sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+                            uint64_t off = 0u;
+                            if (rva_to_offset(imp.VirtualAddress, secs, file_size, off)) {
+                                const uint32_t max_desc = (std::min<uint32_t>)(imp.Size / sizeof(IMAGE_IMPORT_DESCRIPTOR), 256u);
+                                for (uint32_t i = 0u; i < max_desc && off + sizeof(IMAGE_IMPORT_DESCRIPTOR) <= file_size; ++i, off += sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+                                    IMAGE_IMPORT_DESCRIPTOR desc{};
+                                    if (!read_at(file, off, &desc, sizeof(desc)) || desc.Name == 0u)
+                                        break;
+                                    char name[64]{};
+                                    if (read_dll_name(file, desc.Name, secs, file_size, name) && is_d3d12_dll_name(name)) {
+                                        found = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        // Delay-load imports (entry 13)
+                        if (!found) {
+                            const auto& dly = dirs[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+                            if (dly.VirtualAddress != 0u && dly.Size >= sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
+                                uint64_t off = 0u;
+                                if (rva_to_offset(dly.VirtualAddress, secs, file_size, off)) {
+                                    const uint32_t max_desc = (std::min<uint32_t>)(dly.Size / sizeof(IMAGE_DELAYLOAD_DESCRIPTOR), 256u);
+                                    for (uint32_t i = 0u; i < max_desc && off + sizeof(IMAGE_DELAYLOAD_DESCRIPTOR) <= file_size; ++i, off += sizeof(IMAGE_DELAYLOAD_DESCRIPTOR)) {
+                                        IMAGE_DELAYLOAD_DESCRIPTOR desc{};
+                                        if (!read_at(file, off, &desc, sizeof(desc)) || desc.DllNameRVA == 0u)
+                                            break;
+                                        char name[64]{};
+                                        if (read_dll_name(file, desc.DllNameRVA, secs, file_size, name) && is_d3d12_dll_name(name)) {
+                                            found = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CloseHandle(file);
+    return found ? 1 : 0;
+}
+
+extern "C" void wingvin_d3d12_note_mod_binary(const wchar_t* path)
+{
+    if (!path || !*path || g_bridge.saw_d3d12_mod.load(std::memory_order_acquire))
+        return;
+    if (!wingvin_d3d12_mod_imports_d3d12(path))
+        return;
+    const bool first = !g_bridge.saw_d3d12_mod.exchange(true, std::memory_order_acq_rel);
+    if (first) {
+        const wchar_t* base = wcsrchr(path, L'\\');
+        const wchar_t* slash = wcsrchr(path, L'/');
+        if (slash && (!base || slash > base)) base = slash;
+        base = base ? base + 1 : path;
+        char utf8[128]{};
+        WideCharToMultiByte(CP_UTF8, 0, base, -1, utf8, static_cast<int>(sizeof(utf8) - 1), nullptr, nullptr);
+        char msg[256];
+        std::snprintf(msg, sizeof(msg),
+                      "d3d12 bridge: detected Direct3D 12 import in mod '%s' (auto-enabling)",
+                      utf8);
+        emit_log(0, msg);
+    }
+}
+
+extern "C" int wingvin_d3d12_has_d3d12_mod(void)
+{
+    return g_bridge.saw_d3d12_mod.load(std::memory_order_acquire) ? 1 : 0;
+}
+
 extern "C" void wingvin_d3d12_notify_viewport(uint32_t width, uint32_t height)
 {
     if (width >= kMinDim && height >= kMinDim) {
@@ -476,15 +662,21 @@ extern "C" void wingvin_d3d12_notify_viewport(uint32_t width, uint32_t height)
     if (g_bridge.started.load(std::memory_order_acquire) || g_bridge.stopping.load(std::memory_order_acquire))
         return;
 
-    // Probe once per second whether any loaded mod brought d3d12.dll into the process.
-    const uint64_t now = GetTickCount64();
-    const uint64_t prev = g_bridge.last_probe_tick.load(std::memory_order_relaxed);
-    if (now - prev < 1000u)
-        return;
-    g_bridge.last_probe_tick.store(now, std::memory_order_relaxed);
-
-    if (!GetModuleHandleW(L"d3d12.dll"))
-        return;
+    // In auto mode, wait until a mod binary itself imports d3d12.dll (never trigger just
+    // because WingVIn's own AMD FSR Frame Generation loaded d3d12.dll).
+    if (g_bridge.require_mod_import.load(std::memory_order_acquire)) {
+        if (!g_bridge.saw_d3d12_mod.load(std::memory_order_acquire))
+            return;
+    } else {
+        // Force-on mode: probe once per second for d3d12.dll in the process.
+        const uint64_t now = GetTickCount64();
+        const uint64_t prev = g_bridge.last_probe_tick.load(std::memory_order_relaxed);
+        if (now - prev < 1000u)
+            return;
+        g_bridge.last_probe_tick.store(now, std::memory_order_relaxed);
+        if (!GetModuleHandleW(L"d3d12.dll"))
+            return;
+    }
 
     std::scoped_lock lock(g_bridge.start_mutex);
     if (g_bridge.started.load(std::memory_order_relaxed) || g_bridge.stopping.load(std::memory_order_relaxed))
