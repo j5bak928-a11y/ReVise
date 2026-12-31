@@ -134,8 +134,12 @@ fn title() -> Option<(u32, usize)> {
 }
 
 /// Puts the title after the modules in `list`, of which Windows filled in or counted `needed` bytes. Answers how many
-/// bytes the whole list needs; the title is only written if it fits.
+/// bytes the whole list needs; the title is only written if it fits and is not already present.
 fn add_title(list: &mut [usize], needed: u32) -> u32 {
+    let count = (needed as usize / size_of::<usize>()).min(list.len());
+    if list[..count].contains(&TITLE_BASE) {
+        return needed;
+    }
     if let Some(slot) = list.get_mut(needed as usize / size_of::<usize>()) {
         *slot = TITLE_BASE;
     }
@@ -507,7 +511,13 @@ macro_rules! walk_calls {
         unsafe extern "system" fn $first(snapshot: *mut c_void, entry: *mut ModuleEntry<$char>) -> i32 {
             locked(&TITLE_GIVEN).get_or_insert_default().remove(&(snapshot as usize));
             // SAFETY: the caller's own arguments.
-            unsafe { $first_real(snapshot, entry) }
+            unsafe {
+                let ok = $first_real(snapshot, entry);
+                if ok != 0 && !entry.is_null() && (*entry).base == TITLE_BASE {
+                    let _ = take_turn(snapshot);
+                }
+                ok
+            }
         }
 
         unsafe extern "system" fn $next(snapshot: *mut c_void, entry: *mut ModuleEntry<$char>) -> i32 {
@@ -518,6 +528,9 @@ macro_rules! walk_calls {
                 }
                 let before = *entry;
                 if $next_real(snapshot, entry) != 0 {
+                    if (*entry).base == TITLE_BASE {
+                        let _ = take_turn(snapshot);
+                    }
                     return 1;
                 }
                 *entry = before;
@@ -876,6 +889,18 @@ mod tests {
         outside.kind = 0x20000;
         show_as_image(&mut outside, false);
         assert_eq!(outside.kind, 0x20000);
+    }
+
+    #[test]
+    fn add_title_does_not_duplicate_existing_title_base() {
+        let mut list = [0x1000usize, TITLE_BASE, 0usize];
+        let needed = (2 * size_of::<usize>()) as u32;
+        assert_eq!(add_title(&mut list, needed), needed);
+        assert_eq!(list[2], 0usize);
+
+        let mut missing = [0x1000usize, 0x2000usize, 0usize];
+        assert_eq!(add_title(&mut missing, needed), (3 * size_of::<usize>()) as u32);
+        assert_eq!(missing[2], TITLE_BASE);
     }
 
     #[test]
