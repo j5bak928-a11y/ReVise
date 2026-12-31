@@ -22,9 +22,11 @@
 // PengVIn Linux port: the players mix into a host stream from a feeder thread.
 #include <chrono>
 #include <condition_variable>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #endif
 
 namespace vise::luau {
@@ -647,8 +649,43 @@ constexpr std::size_t kBlockFrames = kMixRate / 100u;         // 10 ms, XAudio2'
 constexpr std::size_t kTargetQueuedFrames = kMixRate / 20u;   // 50 ms queued ahead of the device
 constexpr auto kBlockTime = std::chrono::milliseconds(10);
 constexpr auto kRetryTime = std::chrono::seconds(3);          // like open_players: no stream, try again later
+// Keep the host stream warm with silence while a 3D audio script is active so
+// bursts of gunfire do not tear down and reopen WASAPI between shots.
+constexpr auto kIdleKeepAlive = std::chrono::seconds(30);
+constexpr std::size_t kMaxAudioCacheBytes = 64u * 1024u * 1024u;
+constexpr std::size_t kMaxCachedSoundBytes = 16u * 1024u * 1024u;
 // A stereo sound is heard as one: apply() gives each speaker 0.707 of both channels.
 constexpr float kStereoShare = 0.70710677f;
+
+struct AudioCacheEntry {
+    std::string key;
+    std::uintmax_t file_size = 0;
+    std::int64_t mtime_ns = 0;
+    std::size_t bytes = 0;
+    std::shared_ptr<const DecodedSound> sound;
+};
+
+struct AudioCache {
+    std::mutex lock;
+    std::list<AudioCacheEntry> lru;
+    std::unordered_map<std::string, std::list<AudioCacheEntry>::iterator> index;
+    std::size_t total_bytes = 0;
+};
+
+AudioCache& audio_cache() noexcept
+{
+    static AudioCache& c = *new AudioCache;
+    return c;
+}
+
+void clear_audio_cache() noexcept
+{
+    AudioCache& c = audio_cache();
+    std::scoped_lock lock(c.lock);
+    c.index.clear();
+    c.lru.clear();
+    c.total_bytes = 0;
+}
 
 struct Sound {
     std::uint32_t id = 0;
@@ -684,6 +721,8 @@ struct Players {
     std::uint64_t written_frames = 0;  // into `stream` since it opened
     std::uint64_t played_frames = 0;   // of those, gone to the device
     std::chrono::steady_clock::time_point retry_after{};
+    bool warm = false;
+    std::chrono::steady_clock::time_point warm_until{};
     bool told_no_stream = false;
 };
 
@@ -853,10 +892,14 @@ void feed(Players& p) noexcept
     std::vector<float> mix;
     std::unique_lock<std::mutex> lk(p.lock);
     for (;;) {
-        // Asleep while nothing plays: no wake-ups on normal play.
-        p.wake.wait(lk, [&p] { return p.stop || std::any_of(p.sounds.begin(), p.sounds.end(), [](const Sound& s) {
-                                          return !s.ended;
-                                      }); });
+        auto has_active = [&p] {
+            return std::any_of(p.sounds.begin(), p.sounds.end(), [](const Sound& s) { return !s.ended; });
+        };
+        auto is_warm = [&p] {
+            return p.warm && std::chrono::steady_clock::now() < p.warm_until;
+        };
+        // Asleep while nothing plays and no 3D audio script is keeping the stream warm.
+        p.wake.wait(lk, [&p, &has_active, &is_warm] { return p.stop || has_active() || is_warm(); });
         if (p.stop)
             return;
         // set_host_audio_backend(nullptr) joins this thread before it forgets the backend.
@@ -873,6 +916,8 @@ void feed(Players& p) noexcept
                     p.told_no_stream = true;
                 }
                 p.sounds.clear();
+                p.warm = false;
+                p.warm_until = {};
                 p.retry_after = std::chrono::steady_clock::now() + kRetryTime;
                 continue;
             }
@@ -946,17 +991,23 @@ void feed(Players& p) noexcept
             }
         }
         reap(p);
-        const bool active =
-            std::any_of(p.sounds.begin(), p.sounds.end(), [](const Sound& s) { return !s.ended; });
+        const bool active = has_active();
         if (active) {
+            p.warm = true;
+            p.warm_until = std::chrono::steady_clock::now() + kIdleKeepAlive;
             p.wake.wait_for(lk, kBlockTime, [&p] { return p.stop; });
             continue;
         }
-        // Nothing left to mix: let the device play what is queued, then close the stream.
+        if (is_warm()) {
+            p.wake.wait_for(lk, kBlockTime, [&p, &has_active] { return p.stop || has_active(); });
+            continue;
+        }
+        // Nothing left to mix and idle window expired: let the device play what is queued, then close.
+        p.warm = false;
+        p.warm_until = {};
         const auto drain = std::chrono::microseconds(still_queued * 1000000u / kMixRate);
-        const bool woken = p.wake.wait_for(lk, drain, [&p] {
-            return p.stop ||
-                   std::any_of(p.sounds.begin(), p.sounds.end(), [](const Sound& s) { return !s.ended; });
+        const bool woken = p.wake.wait_for(lk, drain, [&p, &has_active, &is_warm] {
+            return p.stop || has_active() || is_warm();
         });
         if (woken)
             continue;
@@ -997,6 +1048,8 @@ void close_players(Players& p) noexcept
         p.sounds.clear();
         p.ears.clear();
         p.retry_after = {};
+        p.warm = false;
+        p.warm_until = {};
         p.told_no_stream = false;
     }
     if (stream != 0u && api.stream_close != nullptr)
@@ -1006,13 +1059,13 @@ void close_players(Players& p) noexcept
     p.stop = false;
 }
 
-std::uint32_t start_voice(const void* owner, std::vector<std::uint8_t> wav, double x, double y, double z,
-                          const Reach& reach, bool looping, float gain_scale, float frequency_ratio) noexcept
+std::uint32_t start_voice_pcm(const void* owner, std::shared_ptr<const std::vector<float>> pcm, std::uint32_t rate,
+                              double x, double y, double z, const Reach& reach, bool looping, float gain_scale,
+                              float frequency_ratio) noexcept
 {
+    if (!pcm || pcm->empty() || rate < 1000u || rate > 200000u)
+        return 0u;
     try {
-        auto samples = voice_samples(wav);
-        if (!samples)
-            return 0u;
         Players& p = players();
         std::scoped_lock lock(p.lock);
         reap(p);
@@ -1026,8 +1079,8 @@ std::uint32_t start_voice(const void* owner, std::vector<std::uint8_t> wav, doub
         s.id = p.next_id;
         p.next_id = p.next_id == 0xFFFFFFFFu ? 1u : p.next_id + 1u;
         s.owner = owner;
-        s.pcm = std::move(samples->second);
-        s.rate = samples->first.sample_rate;
+        s.pcm = std::move(pcm);
+        s.rate = rate;
         s.x = x;
         s.y = y;
         s.z = z;
@@ -1035,8 +1088,24 @@ std::uint32_t start_voice(const void* owner, std::vector<std::uint8_t> wav, doub
         s.looping = looping;
         s.gain_scale = looping ? sanitize_gain_scale(gain_scale) : 1.0f;
         s.pitch = looping ? sanitize_pitch_ratio(frequency_ratio) : 1.0f;
+        p.warm = true;
+        p.warm_until = std::chrono::steady_clock::now() + kIdleKeepAlive;
         p.wake.notify_all();
         return s.id;
+    } catch (...) {
+        return 0u;
+    }
+}
+
+std::uint32_t start_voice(const void* owner, std::vector<std::uint8_t> wav, double x, double y, double z,
+                          const Reach& reach, bool looping, float gain_scale, float frequency_ratio) noexcept
+{
+    try {
+        auto samples = voice_samples(wav);
+        if (!samples)
+            return 0u;
+        return start_voice_pcm(owner, std::move(samples->second), samples->first.sample_rate, x, y, z, reach, looping,
+                               gain_scale, frequency_ratio);
     } catch (...) {
         return 0u;
     }
@@ -1054,6 +1123,102 @@ void set_host_audio_backend(const HostAudioBackend* backend) noexcept
     p.has_backend = backend != nullptr;
 }
 
+bool host_play_clip_pcm(std::uint32_t sample_rate, std::uint16_t channels,
+                        const std::vector<float>& interleaved) noexcept
+{
+    if (sample_rate == 0u || channels == 0u || interleaved.empty())
+        return false;
+    HostAudioBackend api;
+    {
+        Players& p = players();
+        std::scoped_lock lock(p.lock);
+        if (!p.has_backend || p.backend.clip_play_pcm == nullptr)
+            return false;
+        api = p.backend;
+    }
+    return api.clip_play_pcm(api.ctx, 0u, sample_rate, channels, interleaved.data(), interleaved.size(), 1.0f);
+}
+
+std::shared_ptr<const DecodedSound> lookup_cached_sound(const std::string& key, std::uintmax_t size,
+                                                        std::int64_t mtime_ns) noexcept
+{
+    try {
+        AudioCache& c = audio_cache();
+        std::scoped_lock lock(c.lock);
+        const auto it = c.index.find(key);
+        if (it == c.index.end())
+            return nullptr;
+        auto node = it->second;
+        if (node->file_size != size || node->mtime_ns != mtime_ns) {
+            c.total_bytes -= node->bytes;
+            c.index.erase(it);
+            c.lru.erase(node);
+            return nullptr;
+        }
+        c.lru.splice(c.lru.begin(), c.lru, node);
+        return node->sound;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+std::shared_ptr<const DecodedSound> decode_and_cache_sound(const std::string& key, std::uintmax_t size,
+                                                           std::int64_t mtime_ns,
+                                                           std::span<const std::uint8_t> wav) noexcept
+{
+    try {
+        std::vector<float> samples;
+        const std::optional<PcmFormat> format = wav_samples(wav, samples);
+        if (!format)
+            return nullptr;
+        auto decoded = std::make_shared<DecodedSound>();
+        decoded->sample_rate = format->sample_rate;
+        decoded->channels = format->channels;
+        auto interleaved = std::make_shared<std::vector<float>>(std::move(samples));
+        decoded->interleaved = interleaved;
+        if (format->channels == 2u) {
+            const std::size_t frames = interleaved->size() / 2u;
+            auto mono = std::make_shared<std::vector<float>>(frames);
+            for (std::size_t i = 0; i < frames; ++i)
+                (*mono)[i] = kStereoShare * ((*interleaved)[2u * i] + (*interleaved)[2u * i + 1u]);
+            decoded->mono = std::move(mono);
+        } else {
+            decoded->mono = interleaved;
+        }
+        const std::size_t entry_bytes =
+            decoded->interleaved->size() * sizeof(float) +
+            (decoded->mono != decoded->interleaved ? decoded->mono->size() * sizeof(float) : 0u);
+        if (entry_bytes <= kMaxCachedSoundBytes) {
+            AudioCache& c = audio_cache();
+            std::scoped_lock lock(c.lock);
+            if (const auto existing = c.index.find(key); existing != c.index.end()) {
+                c.total_bytes -= existing->second->bytes;
+                c.lru.erase(existing->second);
+                c.index.erase(existing);
+            }
+            while (c.total_bytes + entry_bytes > kMaxAudioCacheBytes && !c.lru.empty()) {
+                auto victim = std::prev(c.lru.end());
+                c.total_bytes -= victim->bytes;
+                c.index.erase(victim->key);
+                c.lru.erase(victim);
+            }
+            c.lru.push_front(AudioCacheEntry{key, size, mtime_ns, entry_bytes, decoded});
+            c.index.emplace(key, c.lru.begin());
+            c.total_bytes += entry_bytes;
+        }
+        return decoded;
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+std::uint32_t spatial_play_pcm(const void* owner, std::shared_ptr<const std::vector<float>> mono,
+                               std::uint32_t sample_rate, double x, double y, double z,
+                               const Reach& reach) noexcept
+{
+    return start_voice_pcm(owner, std::move(mono), sample_rate, x, y, z, reach, false, 1.0f, 1.0f);
+}
+
 bool host_play_clip_wav(std::span<const std::uint8_t> wav) noexcept
 {
     try {
@@ -1061,16 +1226,7 @@ bool host_play_clip_wav(std::span<const std::uint8_t> wav) noexcept
         const std::optional<PcmFormat> format = wav_samples(wav, samples);
         if (!format)
             return false;
-        HostAudioBackend api;
-        {
-            Players& p = players();
-            std::scoped_lock lock(p.lock);
-            if (!p.has_backend || p.backend.clip_play_pcm == nullptr)
-                return false;
-            api = p.backend;
-        }
-        return api.clip_play_pcm(api.ctx, 0u, format->sample_rate, format->channels, samples.data(), samples.size(),
-                                 1.0f);
+        return host_play_clip_pcm(format->sample_rate, format->channels, samples);
     } catch (...) {
         return false;
     }
@@ -1187,15 +1343,32 @@ void spatial_set_ears(const void* owner, const Ears& ears) noexcept
 {
     Players& p = players();
     std::scoped_lock lock(p.lock);
+    bool updated = false;
     for (auto& [who, heard] : p.ears) {
         if (who == owner) {
             heard = ears;
+            updated = true;
+            break;
+        }
+    }
+    if (!updated) {
+        try {
+            p.ears.emplace_back(owner, ears);
+        } catch (...) {
             return;
         }
     }
-    try {
-        p.ears.emplace_back(owner, ears);
-    } catch (...) {
+    // Pre-warm the host stream in the background once a 3D audio script registers ears,
+    // so the very first shot does not pay cold WASAPI sink startup.
+    if (!p.stop && can_play(p)) {
+        p.warm = true;
+        p.warm_until = std::chrono::steady_clock::now() + kIdleKeepAlive;
+        try {
+            if (!p.feeder.joinable())
+                p.feeder = std::thread([&p] { feed(p); });
+        } catch (...) {
+        }
+        p.wake.notify_all();
     }
 }
 
@@ -1205,11 +1378,17 @@ void spatial_stop_all(const void* owner) noexcept
     std::scoped_lock lock(p.lock);
     std::erase_if(p.sounds, [owner](const Sound& s) { return s.owner == owner; });
     std::erase_if(p.ears, [owner](const auto& entry) { return entry.first == owner; });
+    if (p.sounds.empty() && p.ears.empty()) {
+        p.warm = false;
+        p.warm_until = {};
+        p.wake.notify_all();
+    }
 }
 
 void spatial_shutdown() noexcept
 {
     close_players(players());
+    clear_audio_cache();
 }
 
 #endif

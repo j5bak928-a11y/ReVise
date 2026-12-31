@@ -11155,16 +11155,32 @@ int Script::audio_play(lua_State* vm)
     }
     lua_pushboolean(vm, played ? 1 : 0);
 #else
-    // PengVIn Linux port: decode .wav/.opus and play via host clip_play_pcm.
-    std::optional<std::vector<std::uint8_t>> wav;
-    if (is_opus) {
-        const auto file = read_sound_file(*target, vise::luau::max_opus_file_bytes);
-        if (file)
-            wav = vise::luau::decode_ogg_opus_to_wav(*file);
-    } else {
-        wav = read_sound_file(*target, vise::luau::max_spatial_wav_bytes);
+    // PengVIn Linux port: decode .wav/.opus once into the LRU cache and play via host clip_play_pcm.
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(*target, ec);
+    const auto mtime = !ec ? std::filesystem::last_write_time(*target, ec) : std::filesystem::file_time_type{};
+    bool played = false;
+    if (!ec) {
+        const auto u8 = target->u8string();
+        const std::string key(reinterpret_cast<const char*>(u8.data()), u8.size());
+        const std::int64_t mtime_ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count();
+        auto decoded = vise::luau::lookup_cached_sound(key, size, mtime_ns);
+        if (!decoded) {
+            std::optional<std::vector<std::uint8_t>> wav;
+            if (is_opus) {
+                const auto file = read_sound_file(*target, vise::luau::max_opus_file_bytes);
+                if (file)
+                    wav = vise::luau::decode_ogg_opus_to_wav(*file);
+            } else {
+                wav = read_sound_file(*target, vise::luau::max_spatial_wav_bytes);
+            }
+            if (wav)
+                decoded = vise::luau::decode_and_cache_sound(key, size, mtime_ns, *wav);
+        }
+        if (decoded && decoded->interleaved)
+            played = vise::luau::host_play_clip_pcm(decoded->sample_rate, decoded->channels, *decoded->interleaved);
     }
-    const bool played = wav && vise::luau::host_play_clip_wav(*wav);
     lua_pushboolean(vm, played ? 1 : 0);
 #endif
     return 1;
@@ -11186,6 +11202,7 @@ int Script::audio_play_at(lua_State* vm)
         if (reach.inner <= 0.0 || reach.outer <= reach.inner)
             luaL_errorL(vm, "audio.play_at needs 0 < near < far");
     }
+#if defined(VISE_OS_WINDOWS)
     std::optional<std::vector<std::uint8_t>> wav;
     // No file is read or decoded while every place is taken.
     if (target && vise::luau::spatial_has_room()) {
@@ -11199,6 +11216,37 @@ int Script::audio_play_at(lua_State* vm)
     }
     const std::uint32_t id =
         wav ? vise::luau::spatial_play(&self, std::move(*wav), at[0], at[1], at[2], reach) : 0u;
+#else
+    std::uint32_t id = 0u;
+    // No file is read or decoded while every place is taken.
+    if (target && vise::luau::spatial_has_room()) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(*target, ec);
+        const auto mtime = !ec ? std::filesystem::last_write_time(*target, ec) : std::filesystem::file_time_type{};
+        if (!ec) {
+            const auto u8 = target->u8string();
+            const std::string key(reinterpret_cast<const char*>(u8.data()), u8.size());
+            const std::int64_t mtime_ns =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count();
+            auto decoded = vise::luau::lookup_cached_sound(key, size, mtime_ns);
+            if (!decoded) {
+                std::optional<std::vector<std::uint8_t>> wav;
+                if (lowercase_extension(*target) == ".opus") {
+                    const auto file = read_sound_file(*target, vise::luau::max_opus_file_bytes);
+                    if (file)
+                        wav = vise::luau::decode_ogg_opus_to_wav(*file);
+                } else {
+                    wav = read_sound_file(*target, vise::luau::max_spatial_wav_bytes);
+                }
+                if (wav)
+                    decoded = vise::luau::decode_and_cache_sound(key, size, mtime_ns, *wav);
+            }
+            if (decoded && decoded->mono)
+                id = vise::luau::spatial_play_pcm(&self, decoded->mono, decoded->sample_rate, at[0], at[1], at[2],
+                                                   reach);
+        }
+    }
+#endif
     if (id == 0u)
         lua_pushnil(vm);
     else

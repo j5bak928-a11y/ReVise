@@ -5,6 +5,10 @@
 #include <optional>
 #include <span>
 #include <vector>
+#if !defined(VISE_OS_WINDOWS)
+#include <memory>
+#include <string>
+#endif
 
 // Sounds played at a place in the world (vise.audio.play_at): how loud, how
 // far left or right and how bright a sound is from where a script's ears are,
@@ -152,6 +156,26 @@ void set_host_audio_backend(const HostAudioBackend* backend) noexcept;
 [[nodiscard]] bool host_play_clip_wav(std::span<const std::uint8_t> wav) noexcept;
 // Stops what host_play_clip_wav plays (a script unloads).
 void host_stop_clip() noexcept;
+
+// Pre-decoded sound kept in a bounded LRU cache so repeated audio.play and
+// audio.play_at calls never re-read or re-decode the file on the script thread.
+struct DecodedSound {
+    std::uint32_t sample_rate = 0;
+    std::uint16_t channels = 0;
+    std::shared_ptr<const std::vector<float>> interleaved;
+    std::shared_ptr<const std::vector<float>> mono; // == interleaved when channels == 1
+};
+
+[[nodiscard]] std::shared_ptr<const DecodedSound> lookup_cached_sound(const std::string& key, std::uintmax_t size,
+                                                                      std::int64_t mtime_ns) noexcept;
+[[nodiscard]] std::shared_ptr<const DecodedSound> decode_and_cache_sound(const std::string& key, std::uintmax_t size,
+                                                                         std::int64_t mtime_ns,
+                                                                         std::span<const std::uint8_t> wav) noexcept;
+[[nodiscard]] bool host_play_clip_pcm(std::uint32_t sample_rate, std::uint16_t channels,
+                                      const std::vector<float>& interleaved) noexcept;
+[[nodiscard]] std::uint32_t spatial_play_pcm(const void* owner, std::shared_ptr<const std::vector<float>> mono,
+                                             std::uint32_t sample_rate, double x, double y, double z,
+                                             const Reach& reach) noexcept;
 #endif
 
 } // namespace vise::luau
