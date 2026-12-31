@@ -14212,6 +14212,32 @@ MenuPage Trainer::build_vehicle_page() {
         "CLONE"));
 
     p.rows.push_back(make_action(
+        "Register Vehicle as Mine",
+        "Claims the vehicle you are sitting in: removes any tracker, clears stolen/wanted/alarm flags, unlocks doors, clears hotwire, and keeps it from despawning.",
+        [this]() {
+            enqueue([this]() {
+                const auto veh = get_player_vehicle(get_player_ped());
+                if (!veh.valid()) { notify("Not in a vehicle"); return; }
+                inv_.call<void>(natives::hash::SET_ENTITY_AS_MISSION_ENTITY, veh, true, true);
+                uint32_t active_tracker = 0u;
+                const int trackers = scarlett::remove_vehicle_trackers(inv_, veh, &active_tracker);
+                scarlett::clear_vehicle_theft_and_alarm_state(inv_, veh);
+                scarlett::unlock_and_clear_hotwire(inv_, veh);
+                if (trackers > 0 && active_tracker != 0u) {
+                    const char* tname = scarlett::mod_part_name_from_hash(active_tracker);
+                    char buf[160]{};
+                    std::snprintf(buf, sizeof(buf),
+                                  "Registered vehicle as yours (removed tracker: %s)",
+                                  tname[0] != '\0' ? tname : "Custom");
+                    notify(buf);
+                } else {
+                    notify("Registered vehicle as yours (theft, wanted, alarm & hotwire cleared)");
+                }
+            });
+        },
+        "CLAIM"));
+
+    p.rows.push_back(make_action(
         "Super Boost (Launch)",
         "Fires a high-impulse forward launch (+45 m/s) along vehicle heading.",
         [this]() {
