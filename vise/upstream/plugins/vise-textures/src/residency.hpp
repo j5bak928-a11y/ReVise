@@ -26,8 +26,21 @@ inline bool is_find_entry(const std::uint8_t* code) {
     constexpr std::uint8_t stock[kFindEntryBytes]{0x56, 0x48, 0x83, 0xEC, 0x20,
                                                   0x65, 0x48, 0x8B, 0x04, 0x25, 0x58, 0x00, 0x00, 0x00,  // the load
                                                   0x48, 0x89, 0xCE, 0x48, 0x8B, 0x00, 0x83, 0xB8, 0x20};
-    constexpr std::uint8_t nop4[]{0x0F, 0x1F, 0x40, 0x00};
-    const bool redirected = code[5] == 0xE8 && std::memcmp(code + 10, nop4, 4) == 0;
+    constexpr std::uint8_t nop4_long[]{0x0F, 0x1F, 0x40, 0x00};
+    constexpr std::uint8_t nop4_plain[]{0x90, 0x90, 0x90, 0x90};
+    constexpr std::uint8_t nop3_long[]{0x0F, 0x1F, 0x00};
+    constexpr std::uint8_t nop3_plain[]{0x90, 0x90, 0x90};
+    constexpr std::uint8_t nop2_66[]{0x66, 0x90};
+    constexpr std::uint8_t nop2_plain[]{0x90, 0x90};
+    const bool call_rel_redirect = code[5] == 0xE8 && (std::memcmp(code + 10, nop4_long, 4) == 0 ||
+                                                       std::memcmp(code + 10, nop4_plain, 4) == 0);
+    const bool call_rip_redirect = code[5] == 0xFF && code[6] == 0x15 &&
+                                   (std::memcmp(code + 11, nop3_long, 3) == 0 ||
+                                    std::memcmp(code + 11, nop3_plain, 3) == 0);
+    const bool mov_rip_redirect = code[5] == 0x48 && code[6] == 0x8B && code[7] == 0x05 &&
+                                  (std::memcmp(code + 12, nop2_66, 2) == 0 ||
+                                   std::memcmp(code + 12, nop2_plain, 2) == 0);
+    const bool redirected = call_rel_redirect || call_rip_redirect || mov_rip_redirect;
     std::uint32_t offset = 0;
     std::memcpy(&offset, code + 10, sizeof(offset));
     const bool own_load = std::memcmp(code + 5, stock + 5, 5) == 0 &&
