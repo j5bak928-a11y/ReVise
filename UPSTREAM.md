@@ -31,15 +31,21 @@ Taken from VISE after v1.2.0, each as its own commit:
 | Native settings row visibility rules, choices and dependencies | `ba1bafeb`, `8c7084b0`, `bf43775d`, `15f93ae6` |
 | Win32 `VS_VERSION_INFO` resource embedded in all Windows DLLs/ASIs | #633: `8e2e837e`, `f76ea785` |
 | Byte-range override manifest parser, validator, SHA-256 and splicer (`byte_ranges.hpp` only) | #607: `1aa9ebee`, `bd96e6d7`, `95240cd8`, `20818969`, `b75ba6d8` |
+| ViceHook bridge `0.38.0 -> 0.38.1` (input/spawn/unload/label-cap fixes; `vh_audio`/`vicehook_raster` stay ported) | `e4529682` |
+| Merged shared tables served by name (`lights_and_vehicleinfo.zmt`, `vehiclecontent.zmt`) or path (`platform/data/vehiclehandling.zmt`) + link-parent guard | #686: `272271df`, `4da0f130` |
+| `<file>.like` donor texture list sidecar for new add-on models + mount-intercept cancel | #690: `a1e361d5`, `9bb6e388` |
+| Raise package file/scan caps (`2048`/`8192`) and Luau source cap (`1 MiB` default, `4 MiB` max) + `vise.luau.package_skipped` toast | `b8a888ae` |
+| Pop full UTF-8 codepoints in text prompts and harden nearest-vehicle pool checks | `bf93ee3a` |
+| Respect shared UI sprite budget in `ui_kit_draw.luau` and log `script_hash` at thresholds | `e3485720` |
+| 196 missing Korean lines in `vise-menu` (`ko-KR.json` + dynamic templates) | #672: `a6a114b1` |
+| Extra TLS redirect patterns in `vise-textures` `is_find_entry` (keeping WingVIn `gs:[0x1480..0x1680]` check) | `61cf1dc0` (partial) |
+| StoryFlow builtin C++ wrappers and console list (`_FLOW_CONTROLLER_INFO`, `_FLOW_FINISHED_COUNT`, `_FLOW_FINISHED_NODE`) | `3c095bd8` (partial) |
 
-Looked at up to 1.2.2 + `4e2647b8`. Not taken, because the part it changes is not in ReVISE: Arabic, VISE Studio, the installer, the
-manager, `e1b6e036` (stopping threads for a hook: the host does that here), `582cbccb` (the xinput proxy), `63fc79d8`,
-`bf987a1e` and `ddf6e7ce` (`tequila_native.dll`, `clancy_native.dll`), and the native file bridge half of `#644` (ReVISE's `vise-textures` already skips dot directories in `runtime.cpp`). `77b1a6c4` (fewer stutters) is not taken either: ReVISE looks for changed scripts in its own way
-(`vise/port/tree_watch.cpp`), and the rest is about Windows gamepads and VISE's own DirectX menu. Byte-range overrides (#607, #649): the
+Looked at up to **1.2.5** (`83b36ecc`). Already fixed independently in ReVISE: `76e15300`/`fe895b61` (#711, `nullptr std::string_view` in `StoryFlow::install`, fixed in `6a3993fb`). Not taken (Windows-only / not in ReVISE): Arabic, VISE Studio, installer, manager i18n (#713), README links (#712), updater/Hub/Vodka/Kerosene/`hello.asi`/AV flags, `e1b6e036`, `38e507a8` (host suspends threads), `582cbccb` (xinput proxy), `63fc79d8`/`bf987a1e`/`ddf6e7ce`/`f6dc7079` (Tequila/Clancy/Bloody), DualSense HID (#703), DX12 overlay/frame-gen/swapchain fixes (#705/#706/#708/#709/#717, `bc48e7db`), `vise_table_merge.dll` split (`6f9788e3`), `vise.ini` root (#707), keyboard layout (#681), mouse capture (`51ef7ee0`), log writer VEH (`core_dll.cpp`/`log_writer.cpp`), `range_reads.cpp` (needs WingVIn host file-read hook), and `77b1a6c4`. Deferred for separate dedicated PRs/testing: #677 (`OFF`/`ON`/`SAVE` per-toggle start modes), #694 (`core_language` + `vise.language()` + 12-locale Pause UI), #715 (preserve weapon attachments across loadouts — needs `platform::guarded` conversion and live 1.0.2.1 testing), and `e229f92a` (`soft_raster.cpp`/`game_ui.cpp` row-span perf — diverges from PengVIn port). Byte-range overrides (#607, #649): the
 portable manifest parser, validation and splicing (`byte_ranges.hpp`) are in ReVISE and validated at startup/rescan; live Win32/DirectStorage
 read serving (`range_reads.cpp`) is not taken because WingVIn needs a host file-read hook first.
 
-ViceHook is level with 0.38: all functions of its list are there.
+ViceHook is level with 0.38.1: all functions of its list are there.
 
 Different from VISE on purpose: the windows scripts open together with the menu are hidden until the player turns on Show Script
 Windows in the menu's settings page. A package's own module found by a plain `require` is watched as a file of that package.
