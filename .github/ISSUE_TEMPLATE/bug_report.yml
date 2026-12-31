@@ -90,6 +90,14 @@ body:
         - It is not about a mod
     validations:
       required: true
+  - type: input
+    id: fluxer
+    attributes:
+      label: Fluxer name
+      description: Your Fluxer username so we can reach you or reply in the ReVISE channel. Don't have one? Write "none".
+      placeholder: "@yourname"
+    validations:
+      required: true
   - type: textarea
     id: logs
     attributes:
