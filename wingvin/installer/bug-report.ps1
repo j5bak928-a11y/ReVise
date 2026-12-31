@@ -130,6 +130,14 @@ try {
     $summary = New-Object System.Collections.Generic.List[string]
     $summary.Add("ReVISE bug report ($(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))")
     $summary.Add("ReVISE version: $reviseVer")
+    $viseDll = Join-Path $mods 'vise\vise.dll'
+    if (Test-Path -LiteralPath $viseDll -PathType Leaf) {
+        try {
+            $sha = (Get-FileHash -LiteralPath $viseDll -Algorithm SHA256).Hash.Substring(0, 8).ToLowerInvariant()
+            $built = (Get-Item -LiteralPath $viseDll).LastWriteTime.ToString('yyyy-MM-dd HH:mm')
+            $summary.Add("ReVISE build: $sha ($built)")
+        } catch {}
+    }
     $summary.Add("WingVIn version: $wingvinVer")
     $summary.Add("WingVIn folder: $Folder")
     $summary.Add("WingVIn running now: $(if (@(Get-RunningFolder) -contains $Folder) { 'yes (close WingVIn first for complete logs)' } else { 'no' })")

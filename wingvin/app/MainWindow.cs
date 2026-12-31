@@ -844,8 +844,10 @@ namespace ReVISEApp
             else if (_status.Running)
             {
                 _wingvinDot.Fill = PillGreenFg;
-                _wingvinTitle.Text = "WingVIn " + (_status.WingVInVersion ?? "") + " • Running";
-                _wingvinSub.Text = _status.LastBackupText;
+                _wingvinTitle.Text = string.IsNullOrEmpty(_status.WingVInVersion)
+                    ? "WingVIn"
+                    : "WingVIn " + _status.WingVInVersion;
+                _wingvinSub.Text = "Running • " + _status.LastBackupText;
                 _launchBtn.IsEnabled = false;
                 _launchBtn.Content = "WingVIn Running";
             }
@@ -1416,6 +1418,17 @@ namespace ReVISEApp
             btnRow.Children.Add(backupBtn);
             btnRow.Children.Add(shortcutBtn);
             vBody.Children.Add(btnRow);
+            if (_status.Found && _status.Running)
+            {
+                vBody.Children.Add(new TextBlock
+                {
+                    Text = "Close WingVIn first to install, update, or reinstall ReVISE.",
+                    FontSize = 12,
+                    Foreground = PillAmberFg,
+                    Margin = new Thickness(0, 10, 0, 0),
+                    TextWrapping = TextWrapping.Wrap
+                });
+            }
             sp.Children.Add(verCard);
 
             if (!string.IsNullOrEmpty(_actionLog))
