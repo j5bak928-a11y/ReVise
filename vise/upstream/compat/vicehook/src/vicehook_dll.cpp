@@ -68,7 +68,7 @@
 
 namespace {
 
-constexpr uint32_t kCompatHookVersion = 0x002600u;
+constexpr uint32_t kCompatHookVersion = 0x002601u;
 constexpr uint32_t kStoryBuild = 1794606036u;
 constexpr uint32_t kWalletPathset = 0x96F2DE61u;
 constexpr int64_t kStoryCashDelta = 250000;
@@ -211,7 +211,10 @@ struct ViceHookRuntime {
     std::array<bool, 256> key_down_state{};
     std::array<std::atomic<bool>, 256> live_key_snapshot{};
     std::atomic<uint64_t> last_tick_ms{0u};
-    std::atomic<uint64_t> last_key_query_ms{0u};
+    std::array<std::atomic_bool, 256> requested_keys{};
+    std::atomic<bool> requested_keyboard{false};
+    std::atomic<bool> requested_pad{false};
+    bool control_locked = false;
     std::atomic<bool> fg_in_front{false};
     std::atomic<bool> in_view_snapshot{false};
     std::atomic<bool> pad_holds_enabled{true};
@@ -309,10 +312,8 @@ void refresh_phone_apps_shown(ViceHookRuntime& rt) noexcept;
 void cleanup_module_resources(ViceHookRuntime& rt, HMODULE module, bool all_modules, bool watches_already_unbound = false) noexcept;
 void run_unload_handlers(std::vector<UnloadHandlerRecord>& handlers) noexcept;
 
-void poll_pad_keys(ViceHookRuntime& rt) noexcept
+void poll_pad_keys(ViceHookRuntime& rt, const VhPad& pad) noexcept
 {
-    VhPad pad{};
-    (void)vise::compat::read_vicehook_pad(pad);
     struct PadKey {
         WORD bit;
         DWORD vk;
@@ -426,7 +427,22 @@ bool is_live_game_session() noexcept
     return rt.services.live_game != 0u;
 }
 
-bool ensure_model_loaded_live(const vise_host_api_v1* host, uint64_t model_key) noexcept
+// Hold only requests issued by this bridge. Already resident models belong to the game.
+struct ModelRequest {
+    const vise_host_api_v1* host;
+    uint64_t model = 0;
+    ~ModelRequest()
+    {
+        if (!model) return;
+        vise_native_ctx_v1 release{};
+        release.size = sizeof(release);
+        release.arg_count = 1;
+        release.args[0] = model;
+        host->invoke_native(host->ctx, vise::natives::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED, &release);
+    }
+};
+
+bool ensure_model_loaded_live(const vise_host_api_v1* host, uint64_t model_key, ModelRequest& request) noexcept
 {
     if (!host || !host->invoke_native || model_key == 0u)
         return false;
@@ -456,7 +472,9 @@ bool ensure_model_loaded_live(const vise_host_api_v1* host, uint64_t model_key) 
     req.size = sizeof(req);
     req.arg_count = 1u;
     req.args[0] = model_key;
-    (void)host->invoke_native(host->ctx, vise::natives::STREAMING::REQUEST_MODEL, &req);
+    if (host->invoke_native(host->ctx, vise::natives::STREAMING::REQUEST_MODEL, &req) != VISE_OK)
+        return false;
+    request.model = model_key;
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
     for (int attempt = 0; attempt < 200; ++attempt) {
@@ -685,6 +703,19 @@ void VISE_CALL bridge_tick(void* /*user*/, double dt_seconds) noexcept
     for (auto& key : rt.blocked_keys)
         key.store(false, std::memory_order_relaxed);
     const uint32_t owner_block = input_owner_top_block();
+    const bool locked = ((owner_block | prev_block) & (VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV)) != 0;
+    if (locked || rt.control_locked) {
+        const auto* api = game_host();
+        if (api && api->invoke_native) {
+            vise_native_ctx_v1 control{};
+            control.size = sizeof(control);
+            control.arg_count = 3;
+            control.args[1] = locked ? 0u : 1u;
+            // A menu reasserts the lock each frame. Restore once on the falling edge.
+            const auto status = api->invoke_native(api->ctx, vise::natives::PLAYER::SET_PLAYER_CONTROL, &control);
+            if (status == VISE_OK) rt.control_locked = locked;
+        }
+    }
     if (owner_block != 0u)
         blockGameInput(owner_block);
     // Keep xinput pad suppression continuous while a script, input owner, or
@@ -711,13 +742,15 @@ void VISE_CALL bridge_tick(void* /*user*/, double dt_seconds) noexcept
     // those snapshots current while queried, without polling every device
     // for an otherwise unused bridge.
     bool sample_keys = false;
+    bool sample_pad = false;
     bool need_view = false;
     if (live_hint) {
-        const auto query = rt.last_key_query_ms.load(std::memory_order_acquire);
+        // Handler fallback has its own poll. Only keyIsDown consumers need snapshots.
+        sample_keys = rt.requested_keyboard.exchange(false);
+        sample_pad = rt.requested_pad.exchange(false);
         std::scoped_lock lock(rt.mutex);
-        sample_keys = !rt.scripts.empty() || !rt.key_handlers.empty() || !rt.plugins.empty() ||
-                      (query != 0u && GetTickCount64() - query < 500u);
-        need_view = sample_keys || rt.key_event_count != 0u || !rt.queued_notifications.empty();
+        need_view = !rt.key_handlers.empty() || sample_keys || sample_pad ||
+                    rt.key_event_count != 0u || !rt.queued_notifications.empty();
     }
     const bool in_view = !live_hint || (need_view && gameInView() != FALSE);
     bool fg_in_front = !live_hint;
@@ -732,7 +765,7 @@ void VISE_CALL bridge_tick(void* /*user*/, double dt_seconds) noexcept
 #endif
     }
     rt.fg_in_front.store(fg_in_front, std::memory_order_release);
-    rt.in_view_snapshot.store(in_view && (!live_hint || sample_keys), std::memory_order_release);
+    rt.in_view_snapshot.store(in_view && (!live_hint || sample_pad), std::memory_order_release);
     {
         std::scoped_lock lock(rt.mutex);
         host = rt.host;
@@ -845,18 +878,22 @@ void VISE_CALL bridge_tick(void* /*user*/, double dt_seconds) noexcept
     if (kbd_fallback_mode != KbdFallbackMode::none)
         poll_keyboard_fallback(rt, seen_wndproc, kbd_fallback_mode == KbdFallbackMode::full);
     const auto keyboard_done = std::chrono::steady_clock::now();
+    VhPad pad{};
+    const bool has_pad = (poll_pad || (sample_pad && in_view)) && vise::compat::read_vicehook_pad(pad);
     if (poll_pad)
-        poll_pad_keys(rt);
+        poll_pad_keys(rt, pad);
     // Refresh live per-frame keyIsDown snapshot (keyboard + mouse + gamepad).
     if (sample_keys) {
         for (int vk = 1; vk <= 254; ++vk) {
             if (vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT)
                 continue;
+            if (!rt.requested_keys[static_cast<size_t>(vk)].exchange(false))
+                continue;
             const bool down = fg_in_front && ((GetAsyncKeyState(vk) & 0x8000) != 0);
             rt.live_key_snapshot[static_cast<size_t>(vk)].store(down, std::memory_order_relaxed);
         }
-        VhPad pad{};
-        const bool has_pad = in_view && vise::compat::read_vicehook_pad(pad);
+    }
+    if (sample_pad) {
         const WORD pkeys = has_pad ? static_cast<WORD>((pad.buttons & 0xF3FFu) |
                                                        (pad.leftTrigger > 30 ? 0x0400u : 0u) |
                                                        (pad.rightTrigger > 30 ? 0x0800u : 0u))
@@ -1747,7 +1784,7 @@ VISE_PLUGIN_EXPORT vise_status_t VISE_CALL vise_compat_vicehook_init(
         return VISE_ERR_ABI_MISMATCH;
 
     static constexpr char kName[] = "vise-compat-vicehook";
-    static constexpr char kVersion[] = "0.38.0-compat";
+    static constexpr char kVersion[] = "0.38.1-compat";
     static constexpr char kAuthor[] = "VISE";
 
     info->size = sizeof(vise_plugin_info_v1);
@@ -1903,7 +1940,11 @@ VISE_PLUGIN_EXPORT void VISE_CALL vise_compat_vicehook_shutdown(const vise_host_
     for (auto& k : rt.live_key_snapshot)
         k.store(false, std::memory_order_relaxed);
     rt.last_tick_ms.store(0u, std::memory_order_release);
-    rt.last_key_query_ms.store(0u, std::memory_order_release);
+    rt.requested_keyboard = false;
+    rt.requested_pad = false;
+    for (auto& key : rt.requested_keys)
+        key = false;
+    rt.control_locked = false;
     rt.raster_retry = {};
     rt.fg_in_front.store(false, std::memory_order_release);
     rt.in_view_snapshot.store(false, std::memory_order_release);
@@ -2617,7 +2658,8 @@ VH_API BOOL spawnObject(uint64_t modelKey, Vector3 pos, Object* out)
         return FALSE;
     }
 
-    if (!ensure_model_loaded_live(host, modelKey))
+    ModelRequest request{host};
+    if (!ensure_model_loaded_live(host, modelKey, request))
         return FALSE;
 
     vise_native_ctx_v1 create_call{};
@@ -2698,7 +2740,8 @@ VH_API BOOL spawnVehicle(uint64_t modelKey, Vector3 pos, float heading, Vehicle*
         return TRUE;
     }
 
-    if (!ensure_model_loaded_live(host, modelKey))
+    ModelRequest request{host};
+    if (!ensure_model_loaded_live(host, modelKey, request))
         return FALSE;
 
     int32_t rc = 0;
@@ -2788,17 +2831,16 @@ VH_API BOOL spawnPed(uint64_t modelKey, Vector3 pos, float heading, Ped* out)
 
         if (host->invoke_native(host->ctx, vise::core::ped_spawn_native_hash, &call) != VISE_OK)
             return FALSE;
-        if (call.returns[0] == 0u)
+        if (call.return_count < 2u || !Ped{call.returns[0], call.returns[1]}.valid())
             return FALSE;
-        if (call.return_count >= 2u) {
-            reveal_spawned_ped(host, call.returns[0], call.returns[1]);
-            if (out)
-                *out = Entity{call.returns[0], call.returns[1]};
-        }
+        reveal_spawned_ped(host, call.returns[0], call.returns[1]);
+        if (out)
+            *out = Entity{call.returns[0], call.returns[1]};
         return TRUE;
     }
 
-    if (!ensure_model_loaded_live(host, modelKey))
+    ModelRequest request{host};
+    if (!ensure_model_loaded_live(host, modelKey, request))
         return FALSE;
 
     vise_native_ctx_v1 create_call{};
@@ -3244,7 +3286,7 @@ VH_API int getPatterns(char* out, int cap)
 
 VH_API int getHookBuild(char* out, int cap)
 {
-    return copy_text("0.38.0 dev " VISE_VH_REVISION " (VISE)", out, cap);
+    return copy_text("0.38.1 dev " VISE_VH_REVISION " (VISE)", out, cap);
 }
 
 VH_API void pluginsReload(void)

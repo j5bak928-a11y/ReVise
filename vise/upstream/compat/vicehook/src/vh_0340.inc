@@ -2036,11 +2036,16 @@ VH_API BOOL keyIsDown(int vk)
 
     const uint64_t last_tick = rt.last_tick_ms.load(std::memory_order_acquire);
     const uint64_t now_ms = GetTickCount64();
-    rt.last_key_query_ms.store(now_ms, std::memory_order_release);
+    const bool is_pad_vk = (vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT);
+    if (is_pad_vk) {
+        rt.requested_pad = true;
+    } else {
+        rt.requested_keys[static_cast<size_t>(vk)] = true;
+        rt.requested_keyboard = true;
+    }
     if (last_tick == 0u || now_ms < last_tick || (now_ms - last_tick) >= 500u)
         return FALSE;
 
-    const bool is_pad_vk = (vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT);
     if (is_pad_vk) {
         if (!rt.in_view_snapshot.load(std::memory_order_acquire))
             return FALSE;

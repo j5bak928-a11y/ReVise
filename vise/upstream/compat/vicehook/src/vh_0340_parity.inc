@@ -2295,7 +2295,7 @@ VH_API BOOL updatesCheck(void)
     try {
         VhUpdate self_entry{};
         std::snprintf(self_entry.name, sizeof(self_entry.name), "ViceHook");
-        std::snprintf(self_entry.current, sizeof(self_entry.current), "0.38.0");
+        std::snprintf(self_entry.current, sizeof(self_entry.current), "0.38.1");
         self_entry.newer = 0;
         self_entry.answered = 0;
         st.updates_entries.push_back(self_entry);

@@ -239,10 +239,12 @@ VH_API BOOL textLabelSet(uint32_t label, const char* text)
     auto& state = extended_state();
     try {
         std::scoped_lock lock(state.mutex);
-        const auto found = state.labels.find(label);
         size_t active = 0;
-        for (const auto& pair : state.labels) if (!pair.second.clearing) ++active;
-        if ((found == state.labels.end() || found->second.clearing) && active >= 256u) return FALSE;
+        for (const auto& [id, row] : state.labels) {
+            if (id != label && !row.clearing && (row.owner == nullptr) == (owner == nullptr))
+                ++active;
+        }
+        if (active >= (owner ? 1024u : 128u)) return FALSE;
         state.labels[label] = {text, owner, true, false};
         return TRUE;
     } catch (...) { return FALSE; }

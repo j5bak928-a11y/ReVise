@@ -220,7 +220,18 @@ VH_API void outfitRelease(uint32_t outfit)
 }
 VH_API BOOL spawnPedOutfit(uint64_t model, Vector3 pos, float heading, uint32_t outfit, Ped* out)
 {
-    return spawnPed(model, pos, heading, out) && out && outfitApply(*out, outfit);
+    if (!out) return FALSE;
+    *out = {};
+    alignas(16) Ped ped{};
+    if (!spawnPed(model, pos, heading, &ped) || !ped.valid()) return FALSE;
+    if (!outfitApply(ped, outfit)) {
+        vise_native_ctx_v1 call{};
+        if (!invoke_game_ctx(vise::natives::PED::DELETE_PED, {reinterpret_cast<uint64_t>(&ped)}, call))
+            (void)invoke_game_ctx(vise::natives::ENTITY::_DELETE_ENTITY_DEFERRED, {ped.a, ped.b}, call);
+        return FALSE;
+    }
+    *out = ped;
+    return TRUE;
 }
 VH_API float getPluginTime(int, float* most) { if (most) *most = -1; return -1; }
 VH_API int presentRegister(VhPresentFn, void*) { return 0; }
