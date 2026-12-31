@@ -329,8 +329,14 @@ fn main() {
         .define("VISE_RELEASE_VERSION", release_version_lit.as_str())
         .define("vise_plugin_init", "vise_menu_plugin_init")
         .define("vise_plugin_shutdown", "vise_menu_plugin_shutdown")
-        // libvise.so exports vise_menu_get_ext_v1 from Rust (src/lib.rs), which calls this.
+        // libvise.so exports vise_menu_get_ext_v1 and the flat extension calls from Rust (src/lib.rs).
         .define("vise_menu_get_ext_v1", "vise_menu_get_ext_v1_impl")
+        .define("vise_menu_register_submenu", "vise_menu_register_submenu_impl")
+        .define("vise_menu_unregister_submenu", "vise_menu_unregister_submenu_impl")
+        .define("vise_menu_register_action", "vise_menu_register_action_impl")
+        .define("vise_menu_register_toggle", "vise_menu_register_toggle_impl")
+        .define("vise_menu_unregister_item", "vise_menu_unregister_item_impl")
+        .define("vise_menu_set_toggle_state", "vise_menu_set_toggle_state_impl")
         .files(&menu_files)
         .compile_intermediates();
 

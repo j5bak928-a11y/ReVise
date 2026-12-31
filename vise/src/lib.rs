@@ -64,6 +64,32 @@ unsafe extern "C" {
     fn pengvin_vise_set_menu_toggle_action_id(id: ActionId);
     fn pengvin_vise_set_console_enabled(enabled: bool);
     fn pengvin_vise_menu_extension() -> *const std::ffi::c_void;
+    fn vise_menu_register_submenu_impl(
+        page_id: *const std::ffi::c_char,
+        title: *const std::ffi::c_char,
+        description: *const std::ffi::c_char,
+        out_handle: *mut u64,
+    ) -> i32;
+    fn vise_menu_unregister_submenu_impl(handle: u64) -> i32;
+    fn vise_menu_register_action_impl(
+        page_id: *const std::ffi::c_char,
+        label: *const std::ffi::c_char,
+        description: *const std::ffi::c_char,
+        r#fn: *mut std::ffi::c_void,
+        user: *mut std::ffi::c_void,
+        out_handle: *mut u64,
+    ) -> i32;
+    fn vise_menu_register_toggle_impl(
+        page_id: *const std::ffi::c_char,
+        label: *const std::ffi::c_char,
+        description: *const std::ffi::c_char,
+        initial_value: i32,
+        r#fn: *mut std::ffi::c_void,
+        user: *mut std::ffi::c_void,
+        out_handle: *mut u64,
+    ) -> i32;
+    fn vise_menu_unregister_item_impl(handle: u64) -> i32;
+    fn vise_menu_set_toggle_state_impl(handle: u64, enabled: i32) -> i32;
     fn pengvin_vise_vfs_anim_catalog() -> *const std::ffi::c_void;
     fn vise_vfs_register_override_root(dir: *const std::ffi::c_char) -> bool;
     fn vise_vfs_request_rescan();
@@ -1095,6 +1121,59 @@ pub extern "C" fn vise_text_chain_swap(
 #[unsafe(no_mangle)]
 pub extern "C" fn vise_menu_get_ext_v1() -> *const std::ffi::c_void {
     unsafe { pengvin_vise_menu_extension() }
+}
+
+/// Flat C exports matching Windows `vise-menu.asi` so plugins that call them directly work unchanged.
+#[unsafe(no_mangle)]
+pub extern "C" fn vise_menu_register_submenu(
+    page_id: *const std::ffi::c_char,
+    title: *const std::ffi::c_char,
+    description: *const std::ffi::c_char,
+    out_handle: *mut u64,
+) -> i32 {
+    unsafe { vise_menu_register_submenu_impl(page_id, title, description, out_handle) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vise_menu_unregister_submenu(handle: u64) -> i32 {
+    unsafe { vise_menu_unregister_submenu_impl(handle) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vise_menu_register_action(
+    page_id: *const std::ffi::c_char,
+    label: *const std::ffi::c_char,
+    description: *const std::ffi::c_char,
+    r#fn: *mut std::ffi::c_void,
+    user: *mut std::ffi::c_void,
+    out_handle: *mut u64,
+) -> i32 {
+    unsafe { vise_menu_register_action_impl(page_id, label, description, r#fn, user, out_handle) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vise_menu_register_toggle(
+    page_id: *const std::ffi::c_char,
+    label: *const std::ffi::c_char,
+    description: *const std::ffi::c_char,
+    initial_value: i32,
+    r#fn: *mut std::ffi::c_void,
+    user: *mut std::ffi::c_void,
+    out_handle: *mut u64,
+) -> i32 {
+    unsafe {
+        vise_menu_register_toggle_impl(page_id, label, description, initial_value, r#fn, user, out_handle)
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vise_menu_unregister_item(handle: u64) -> i32 {
+    unsafe { vise_menu_unregister_item_impl(handle) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vise_menu_set_toggle_state(handle: u64, enabled: i32) -> i32 {
+    unsafe { vise_menu_set_toggle_state_impl(handle, enabled) }
 }
 
 /// Built-in vise-vfs's custom-animation catalog (`vise_vfs_anim.h`), as vise-vfs.asi exports it on Windows.
