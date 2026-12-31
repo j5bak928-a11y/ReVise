@@ -3541,8 +3541,50 @@ std::string MenuI18n::translate_locked(const std::string& code, std::string_view
                 return std::string(hit.empty() ? part : hit);
             };
             for (V prefix : {"Enter: Play | Right/F7/X: Toggle Favorite | Key: ",
-                             "Enter: Play | Right/F7/X: Unfavorite | Key: "}) {
+                             "Enter: Play | Right/F7/X: Unfavorite | Key: ",
+                             "Play on this NPC | Key: "}) {
                 if (key.starts_with(prefix)) return tr(prefix) + std::string(key.substr(prefix.size()));
+            }
+            constexpr V spawn = "Enter to spawn ";
+            constexpr V npc_role = " as an NPC";
+            if (key.starts_with("Enter to spawn '") && key.ends_with("].")) {
+                const auto pos = key.rfind("' as an NPC [0x");
+                const auto action = lookup_override("Enter to spawn NPC");
+                if (pos != V::npos && pos > spawn.size() && !action.empty()) {
+                    return std::string(action) + ": " + std::string(key.substr(spawn.size(), pos + 1 - spawn.size())) +
+                           std::string(key.substr(0, key.size() - 1).substr(pos + 1 + npc_role.size()));
+                }
+            }
+            constexpr V verified = "Verified model '";
+            constexpr V prompt = "Enter to spawn NPC.";
+            if (key.starts_with(verified) && key.ends_with("] - Enter to spawn NPC.") &&
+                key.find("' [0x", verified.size()) != V::npos) {
+                const auto model = lookup_override(verified);
+                const auto action = lookup_override(prompt);
+                if (!model.empty() && !action.empty()) {
+                    const V middle = key.substr(verified.size(), key.size() - verified.size() - prompt.size());
+                    return std::string(model) + std::string(middle) + std::string(action);
+                }
+            }
+            constexpr V found = "Found ";
+            constexpr V tail = " unlisted / standout)";
+            if (key.starts_with(found) && key.ends_with(tail)) {
+                const V body = key.substr(found.size(), key.size() - found.size() - tail.size());
+                const auto split = body.rfind(" (");
+                const auto count = body.find_first_not_of("0123456789");
+                if (split != V::npos && count > 0 && count < split && split + 2 < body.size() &&
+                    body.find_first_not_of("0123456789", split + 2) == V::npos) {
+                    const V kind = body.substr(count, split - count);
+                    constexpr V vehicle = " preset(s) for ";
+                    const bool live = kind == " live preset(s)";
+                    const auto title = lookup_override(live ? "Live presets found: " : "Vehicle presets found: ");
+                    const auto detail = lookup_override(" found (unlisted / standout: ");
+                    if ((live || kind.starts_with(vehicle)) && !title.empty() && !detail.empty()) {
+                        return (live ? std::string{} : std::string(kind.substr(vehicle.size())) + " ") +
+                               std::string(title) + std::string(body.substr(0, count)) + std::string(detail) +
+                               std::string(body.substr(split + 2)) + ")";
+                    }
+                }
             }
             constexpr V rescan = " for active, disabled, and example .luau mods.";
             if (key.starts_with("Rescans ") && key.ends_with(rescan)) {
