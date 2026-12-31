@@ -4,6 +4,7 @@
 #include "runtime_shutdown.hpp"
 #include "stream_hook.hpp"
 #include "stream_index.hpp"
+#include "stream_like.hpp"
 #include "byte_ranges.hpp"
 #include "table_merge.hpp"
 #include "vfs_config.hpp"
@@ -583,6 +584,22 @@ void on_stream_event(vise_vfs::StreamEventKind kind,
 
 // Reads the `.needs` sidecars of a stream scan. Sets held for a list the scan changed
 // or dropped are let go; an unchanged list keeps its own.
+// Reads the `.like` sidecars of a stream scan: the donors new models take their
+// texture list from when they are registered.
+void load_stream_like(VfsRuntime& rt, const vise_vfs::StreamScanStats& st) {
+    std::vector<std::string> messages;
+    auto donors = vise_vfs::load_like(st.like_sidecars, rt.stream_index.snapshot_entries(), messages);
+    for (std::size_t i = 0u; i < messages.size() && i < 64u; ++i) {
+        log_msg(rt.host, VISE_LOG_WARN, "[vise-vfs] [like] " + messages[i]);
+    }
+    if (!st.like_sidecars.empty()) {
+        log_msg(rt.host, VISE_LOG_INFO,
+                "[vise-vfs] [like] " + std::to_string(donors.size()) + " of " +
+                    std::to_string(st.like_sidecars.size()) + " .like donor(s) used");
+    }
+    rt.stream_index.set_texture_donors(std::move(donors));
+}
+
 void load_stream_needs(VfsRuntime& rt, const vise_vfs::StreamScanStats& st) {
     std::vector<std::string> messages;
     auto lists = vise_vfs::load_needs(st.needs_sidecars, rt.stream_index.snapshot_entries(), messages);
@@ -1887,6 +1904,7 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
         std::lock_guard rescan_lock(rt->rescan_mutex);
         rt->early_needs_waiting.store(false, std::memory_order_release);
         load_stream_needs(*rt, rt->early_needs);
+        load_stream_like(*rt, rt->early_needs);
         rt->early_needs = {};
     }
 
@@ -1901,6 +1919,7 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
                 rt->stream_dir, rt->config.max_files, rt->pkg_stream_roots);
             format_stream_scan_summary(*rt, stream_st, "hot-rescan stream");
             load_stream_needs(*rt, stream_st);
+            load_stream_like(*rt, stream_st);
             if (stream_st.file_count > 0u && !rt->stream_hook.installed() &&
                 !rt->stream_hook_permanently_failed.load(std::memory_order_acquire) &&
                 !rt->attach_watcher_active.load(std::memory_order_acquire)) {
@@ -1919,7 +1938,8 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
         const bool periodic_sync = ((tick % 60u) == 0u);
         if (forced_sync || map_types_retry || periodic_sync) {
             const auto sc = rt->stream_index.state_counts();
-            if (sc.pending > 0u || sc.bound_to_raw > 0u || sc.pending_map_types > 0u) {
+            if (sc.pending > 0u || sc.bound_to_raw > 0u || sc.pending_map_types > 0u ||
+                rt->stream_index.has_deferred_donors()) {
                 const auto sync_res = rt->stream_hook.sync_pending_on_main_thread();
                 if (sync_res.contended) {
                     // A mount thread held the sync guard; retry on the very next title tick.
@@ -2091,6 +2111,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
             rt->stream_dir, rt->config.max_files, rt->pkg_stream_roots);
         format_stream_scan_summary(*rt, stream_stats, "initial stream scan");
         load_stream_needs(*rt, stream_stats);
+        load_stream_like(*rt, stream_stats);
 
         bool wait_device = false;
         bool wait_stream = false;

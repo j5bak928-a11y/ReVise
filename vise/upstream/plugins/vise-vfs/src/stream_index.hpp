@@ -20,6 +20,7 @@
 #include <string_view>
 #include <system_error>
 #include <type_traits>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -35,6 +36,9 @@ inline constexpr std::size_t kStreamMaxPathBytes = 250u;
 
 // `<stream file>.needs`: the textures a loose stream file needs (stream_needs.hpp).
 inline constexpr std::string_view kNeedsSidecarExt = "needs";
+// `<stream file>.like`: the stock model a new model takes its texture list from
+// (stream_like.hpp).
+inline constexpr std::string_view kLikeSidecarExt = "like";
 
 // Verified RAGE9 1.0.2.1 sentinel constants for RawStreamer / strPackfileManager.
 inline constexpr uint16_t kInvalidRawEntryIndex = 0xFFFFu;
@@ -243,6 +247,7 @@ enum class StreamEventKind : uint8_t {
     SkippedLoaded = 5,
     SyncError = 6,
     RequestedMapTypes = 7,
+    TextureList = 8,  // a new model took its donor's texture list (`<file>.like`)
 };
 
 inline constexpr char kAnimGraphRegisteredEvent[] = "vise.vfs.animgraph_registered";
@@ -268,6 +273,7 @@ inline constexpr char kAnimGraphRegisteredEvent[] = "vise.vfs.animgraph_register
         case StreamEventKind::SkippedLoaded:      return "skipped_loaded";
         case StreamEventKind::SyncError:          return "sync_error";
         case StreamEventKind::RequestedMapTypes:  return "requested_map_types";
+        case StreamEventKind::TextureList:        return "texture_list";
         default:                                  return "unknown";
     }
 }
@@ -315,7 +321,30 @@ struct StreamScanStats {
     std::vector<std::string> stem_collisions;
     // `<file>.needs` sidecars (stream_needs.hpp), sorted. Not stream files.
     std::vector<std::string> needs_sidecars;
+    // `<file>.like` sidecars (stream_like.hpp), sorted. Not stream files.
+    std::vector<std::string> like_sidecars;
 };
+
+// The stock asset a new model takes its external texture list from (`<file>.like`).
+struct TextureDonor {
+    std::string stream_path;  // the stream file's StreamEntry::local_utf8_path
+    uint32_t hash32 = 0u;     // 0 when the donor is given by number
+    uint64_t hash64 = 0u;
+    std::string label;        // as the sidecar gives it, for the log
+};
+
+// A new model registered before its donor's archive mounted: the list is taken at a
+// later sync. Tried at most kDonorTries syncs.
+struct DeferredDonor {
+    std::string stream_path;
+    uint32_t file_type_id = 0u;
+    uint16_t raw_entry_idx = 0u;
+    uint32_t str_index = 0u;
+    uint32_t tries = 0u;
+};
+inline constexpr uint32_t kDonorTries = 300u;
+
+enum class DonorOutcome : uint8_t { None, Taken, NotYet, Failed };
 
 struct StreamCounters {
     uint64_t register_calls_seen = 0u;
@@ -825,6 +854,13 @@ public:
                         it.increment(ec);
                         continue;
                     }
+                    if (ext == kLikeSidecarExt) {
+                        if (stats.like_sidecars.size() < max_files) {
+                            stats.like_sidecars.push_back(std::move(utf8_local));
+                        }
+                        it.increment(ec);
+                        continue;
+                    }
 
                     if (utf8_local.empty() ||
                         stream_detail::has_control_chars(utf8_local) ||
@@ -945,6 +981,7 @@ public:
 
         stats.file_count = next_entries.size();
         std::sort(stats.needs_sidecars.begin(), stats.needs_sidecars.end());
+        std::sort(stats.like_sidecars.begin(), stats.like_sidecars.end());
 
         {
             std::unique_lock lock(mutex_);
@@ -1196,6 +1233,50 @@ public:
         return true;
     }
 
+    // The `.like` donors of the last scan (stream_like.hpp), by stream file path.
+    void set_texture_donors(std::vector<TextureDonor> donors) {
+        std::unordered_map<std::string, TextureDonor> next;
+        for (auto& d : donors) {
+            std::string key = d.stream_path;
+            next.insert_or_assign(std::move(key), std::move(d));
+        }
+        std::unique_lock lock(mutex_);
+        donors_ = std::move(next);
+    }
+
+    [[nodiscard]] std::optional<TextureDonor> texture_donor(const std::string& stream_path) const {
+        std::shared_lock lock(mutex_);
+        const auto it = donors_.find(stream_path);
+        if (it == donors_.end()) {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+
+    void defer_texture_donor(DeferredDonor d) {
+        std::unique_lock lock(mutex_);
+        deferred_donors_.push_back(std::move(d));
+    }
+
+    [[nodiscard]] std::vector<DeferredDonor> take_deferred_donors() {
+        std::unique_lock lock(mutex_);
+        std::vector<DeferredDonor> out;
+        out.swap(deferred_donors_);
+        return out;
+    }
+
+    // The stream file now replaces a stock asset (mount intercept): it keeps that
+    // asset's list, and a donor still waiting for it is dropped.
+    void cancel_texture_donor(const std::string& stream_path) {
+        std::unique_lock lock(mutex_);
+        std::erase_if(deferred_donors_, [&](const DeferredDonor& d) { return d.stream_path == stream_path; });
+    }
+
+    [[nodiscard]] bool has_deferred_donors() const {
+        std::shared_lock lock(mutex_);
+        return !deferred_donors_.empty();
+    }
+
     [[nodiscard]] std::vector<StreamEntry> snapshot_entries(uint64_t* out_generation = nullptr) const {
         std::shared_lock lock(mutex_);
         if (out_generation != nullptr) {
@@ -1357,6 +1438,8 @@ private:
     std::vector<StreamEntry> entries_{};
     std::unordered_map<StreamHash32Key, std::size_t, StreamHash32KeyHash> hash32_map_{};
     std::unordered_map<StreamHash64Key, std::size_t, StreamHash64KeyHash> hash64_map_{};
+    std::unordered_map<std::string, TextureDonor> donors_{};
+    std::vector<DeferredDonor> deferred_donors_{};
     StreamScanStats last_stats_{};
     std::filesystem::path stream_root_{};
 
@@ -1915,6 +1998,7 @@ public:
                 if (has_stock_texture_list(matched_type_id) && stock_collection != nullptr) {
                     backend_->preserve_stock_texture_list(out_str_index, handle, stock_collection);
                 }
+                index_->cancel_texture_donor(matched_path);
                 index_->mark_entry_state_if_generation(
                     matched_gen, matched_entry_idx, StreamEntryState::InterceptedAtMount, out_str_index);
                 index_->record_mount_intercept();
@@ -1950,6 +2034,11 @@ public:
 
         if (!early_addons_only || !early_addon_retry_.prepared(*index_)) {
             summary.bound_now = bind_pending(&summary.failures);
+        }
+        if (!early_addons_only) {
+            for (const DeferredDonor& d : index_->take_deferred_donors()) {
+                (void)give_donor_texture_list(d);
+            }
         }
 
         const auto reconcile = [&](uint64_t gen, std::size_t i, const StreamEntry& entry) {
@@ -2016,6 +2105,7 @@ public:
                 ++summary.addons_registered;
                 emit_log(StreamEventKind::RegisteredAddon, entry.local_utf8_path.c_str(),
                          "registered brand-new add-on streaming asset under its number");
+                give_donor_texture_list(entry, new_str_index);
                 return false;
             }
 
@@ -2031,6 +2121,7 @@ public:
                     emit_log(StreamEventKind::RegisteredAddon,
                              entry.local_utf8_path.c_str(),
                              "registered brand-new add-on streaming asset");
+                    give_donor_texture_list(entry, new_str_index);
                 } else {
                     index_->mark_entry_state_if_generation(gen, i, StreamEntryState::Failed);
                     ++summary.failures;
@@ -2097,6 +2188,52 @@ public:
     }
 
 private:
+    // A new model with a `.like` donor takes the donor's external texture list, as a
+    // replacement keeps the stock entry's. Without a donor, nothing changes. A donor
+    // not registered yet is tried again at later syncs (DeferredDonor).
+    DonorOutcome give_donor_texture_list(const DeferredDonor& d) {
+        if (!has_stock_texture_list(d.file_type_id)) {
+            return DonorOutcome::None;
+        }
+        const auto donor = index_->texture_donor(d.stream_path);
+        if (!donor) {
+            return DonorOutcome::None;
+        }
+        uint32_t local = kInvalidLocalSlot;
+        uint32_t slot = kInvalidStrIndex;
+        uint32_t handle = 0u;
+        void* collection = nullptr;
+        const char* why = nullptr;
+        if (!backend_->find_existing_slot(d.file_type_id, donor->hash32, donor->hash64, local, slot) ||
+            !valid_stream_index(slot)) {
+            if (d.tries + 1u < kDonorTries) {
+                DeferredDonor again = d;
+                ++again.tries;
+                index_->defer_texture_donor(std::move(again));
+                return DonorOutcome::NotYet;
+            }
+            why = "no asset of its type has that name or number";
+        } else if (handle = backend_->object_handle(slot); (handle >> 16u) == 0u) {
+            why = "it is not an archive entry (a loose file replaces it?)";
+        } else if (collection = backend_->stock_texture_collection(handle); collection == nullptr) {
+            why = "its archive entry could not be read";
+        }
+        if (why != nullptr) {
+            const std::string detail = "texture list of '" + donor->label + "' not taken: " + why;
+            emit_stream_log(StreamEventKind::SyncError, d.stream_path.c_str(), detail.c_str());
+            return DonorOutcome::Failed;
+        }
+        backend_->preserve_stock_texture_list(d.str_index, handle, collection);
+        const std::string detail = "took the texture list of '" + donor->label + "'";
+        emit_stream_log(StreamEventKind::TextureList, d.stream_path.c_str(), detail.c_str());
+        return DonorOutcome::Taken;
+    }
+
+    void give_donor_texture_list(const StreamEntry& entry, uint32_t new_str_index) {
+        (void)give_donor_texture_list(
+            DeferredDonor{entry.local_utf8_path, entry.file_type_id, entry.raw_entry_idx, new_str_index, 0u});
+    }
+
     void emit_log(StreamEventKind kind, const char* path, const char* detail) const noexcept {
         if (log_fn_ != nullptr) {
             try {

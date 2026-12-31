@@ -1008,6 +1008,71 @@ void emit_stream_log(StreamLogFn log_fn,
     }
 }
 
+// A new model with a `.like` donor (stream_like.hpp) takes the donor's external texture
+// list, as a replacement keeps the stock entry's: the donor's archive handle is
+// remembered for the new slot and its dependencies are registered from it. A donor not
+// registered yet is tried again at later syncs (DeferredDonor).
+void give_donor_texture_list(StreamIndex& index, const DeferredDonor& d, StreamLogFn log_fn,
+                             void* log_user) noexcept {
+    try {
+        if (!has_stock_texture_list(d.file_type_id) || d.raw_entry_idx >= g_stock_handles.size()) {
+            return;
+        }
+        const auto donor = index.texture_donor(d.stream_path);
+        if (!donor) {
+            return;
+        }
+        uint32_t local = kInvalidLocalSlot;
+        uint32_t slot = kInvalidStrIndex;
+        uint32_t handle = 0u;
+        void* collection = nullptr;
+        const char* why = nullptr;
+        if (!seh_find_existing_slot(g_stream_hook.fn_get_module, g_stream_hook.fn_make_str_index,
+                                    d.file_type_id, donor->hash32, donor->hash64, &local, &slot) ||
+            !valid_stream_index(slot)) {
+            if (d.tries + 1u < kDonorTries) {
+                DeferredDonor again = d;
+                ++again.tries;
+                index.defer_texture_donor(std::move(again));
+                return;
+            }
+            why = "no asset of its type has that name or number";
+        } else if (!seh_read_object_handle(slot, &handle)) {
+            why = "it is not an archive entry (a loose file replaces it?)";
+        } else {
+            StreamAssetMeta unused{};
+            (void)seh_query_collection_asset(g_stream_hook.fn_get_collection, g_stream_hook.game_base, handle,
+                                             &unused, false, &collection);
+            if (collection == nullptr) {
+                why = "its archive entry could not be read";
+            }
+        }
+        if (why != nullptr) {
+            const std::string detail = "texture list of '" + donor->label + "' not taken: " + why;
+            emit_stream_log(log_fn, log_user, StreamEventKind::SyncError, d.stream_path.c_str(), detail.c_str());
+            return;
+        }
+        const uint64_t saved = (uint64_t{d.str_index} << 32u) | uint64_t{handle};
+        g_stock_handles[d.raw_entry_idx].store(saved, std::memory_order_release);
+        seh_register_stock_dependencies(g_stream_hook.game_base, d.str_index, handle, collection);
+        char detail[320];
+        std::snprintf(detail, sizeof(detail), "took the texture list of '%s' (strIdx=%u, donor handle=0x%08X)",
+                      donor->label.c_str(), static_cast<unsigned>(d.str_index), handle);
+        emit_stream_log(log_fn, log_user, StreamEventKind::TextureList, d.stream_path.c_str(), detail);
+    } catch (...) {
+    }
+}
+
+void give_donor_texture_list(StreamIndex& index, const StreamEntry& entry, uint32_t new_str_index,
+                             StreamLogFn log_fn, void* log_user) noexcept {
+    try {
+        give_donor_texture_list(
+            index, DeferredDonor{entry.local_utf8_path, entry.file_type_id, entry.raw_entry_idx, new_str_index, 0u},
+            log_fn, log_user);
+    } catch (...) {
+    }
+}
+
 std::size_t bind_pending_entries_live(StreamIndex* index,
                                       uintptr_t game_base,
                                       StreamLogFn log_fn,
@@ -1257,6 +1322,7 @@ uint32_t* VISE_GAME_CALL register_streaming_file_detour(uint32_t* out_str_index,
                 g_stock_handles[matched_raw_idx].store(saved, std::memory_order_release);
                 seh_register_stock_dependencies(game_base, assigned_str_idx, handle, stock_collection);
             }
+            index->cancel_texture_donor(matched_path);
             index->mark_entry_state_if_generation(
                 matched_gen, matched_entry_idx, StreamEntryState::InterceptedAtMount, assigned_str_idx);
             index->record_mount_intercept();
@@ -1559,6 +1625,14 @@ StreamSyncSummary sync_stream_entries(StreamIndex& stream_index, RegisterStreami
             index, g_stream_hook.game_base, active_log_fn, active_log_user, &summary.failures);
         g_stream_hook.bind_at_mount = false;
     }
+    if (!early_addons_only) {
+        try {
+            for (const DeferredDonor& d : index->take_deferred_donors()) {
+                give_donor_texture_list(*index, d, active_log_fn, active_log_user);
+            }
+        } catch (...) {
+        }
+    }
 
     // Step 2: reconcile BoundToRaw entries safely on the title/mount thread
     try {
@@ -1653,6 +1727,7 @@ StreamSyncSummary sync_stream_entries(StreamIndex& stream_index, RegisterStreami
                               entry.is_resource ? 1u : 0u);
                 emit_stream_log(active_log_fn, active_log_user, StreamEventKind::RegisteredAddon,
                                 entry.local_utf8_path.c_str(), detail);
+                give_donor_texture_list(*index, entry, new_str_index, active_log_fn, active_log_user);
                 return false;
             }
 
@@ -1676,6 +1751,7 @@ StreamSyncSummary sync_stream_entries(StreamIndex& stream_index, RegisterStreami
                     emit_stream_log(active_log_fn, active_log_user,
                                     StreamEventKind::RegisteredAddon,
                                     entry.local_utf8_path.c_str(), detail);
+                    give_donor_texture_list(*index, entry, new_str_index, active_log_fn, active_log_user);
                 } else {
                     index->mark_entry_state_if_generation(gen, i, StreamEntryState::Failed);
                     ++summary.failures;
