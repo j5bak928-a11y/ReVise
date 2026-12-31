@@ -2931,7 +2931,7 @@ void MenuUi::text_input_backspace() {
     if (!text_input_active_ || key_capture_active_ || text_input_text_.empty()) {
         return;
     }
-    text_input_text_.pop_back();
+    pop_utf8_codepoint(text_input_text_);
     filter_blink_sec_ = 0.0f;
 }
 

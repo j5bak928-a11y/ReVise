@@ -2173,26 +2173,26 @@ bool find_nearest_empty_vehicle(const natives::Invoker& inv,
         return found;
     }
 
+    ReadableRegionCache storage_cache{};
+    ReadableRegionCache vtable_cache{};
+    ReadableRegionCache slots_cache{};
     for (size_t i = 0; i < states.size(); ++i) {
         if ((states[i] & raw.mask) == raw.mask) {
             continue;
         }
         const uintptr_t entity_addr = raw.storage + i * raw.stride;
         uint8_t ent_type = 0u;
-        if (!safe_read(entity_addr + 0x30u, ent_type) || ent_type != 2u) {
+        if (!safe_read_cached(entity_addr + 0x30u, ent_type, storage_cache) || ent_type != 2u) {
             continue;
         }
 
         const auto guid = seh_entity_to_guid(base, entity_addr);
-        // Reject unsettled all-ones guid lanes before calling DOES_ENTITY_EXIST
-        // (0x03C07510 jumps through 0xFFFFFFFFFFFFFFFF at 0x00437501 on half-built pool slots).
-        const bool guid_sane = guid.valid() &&
-            guid.lo != ~0ull && guid.hi != ~0ull &&
-            static_cast<uint32_t>(guid.lo) != 0xFFFFFFFFu &&
-            static_cast<uint32_t>(guid.lo >> 32u) != 0xFFFFFFFFu &&
-            static_cast<uint32_t>(guid.hi) != 0xFFFFFFFFu &&
-            static_cast<uint32_t>(guid.hi >> 32u) != 0xFFFFFFFFu;
-        if (!guid_sane || !inv.call<bool>(natives::hash::DOES_ENTITY_EXIST, guid)) {
+        if (!pool_entity_guid_ready_for_exists_cached(
+                base, entity_addr, guid, raw.slots, i, states[i],
+                storage_cache, vtable_cache, slots_cache)) {
+            continue;
+        }
+        if (!inv.call<bool>(natives::hash::DOES_ENTITY_EXIST, guid)) {
             continue;
         }
 
