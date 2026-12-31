@@ -218,6 +218,32 @@ try {
                (-not (Test-Path -LiteralPath "$data\early\python312.dll")) -and
                (-not (Test-Path -LiteralPath "$data\early\ScriptHookVI.dll"))
     Check 'LootGoblinTracker-Portable installs only auto_tracker.asi and keeps early/scripts clean' ($lgClean -and $lgOut -match 'LootGoblin Tracker: added auto_tracker\.asi' -and $lgOut -notmatch 'Not copied')
+    # Leonida Exchange (manual ZIP and win64 ZIP layouts): plugin in user-plugins, LeonidaExchange\ beside vise_core.dll, icon in user-scripts\leonida_exchange\, stale user-scripts\leonida_exchange.luau moved to backup.
+    Put "$data\user-scripts\leonida_exchange.luau" 'stale-copy'
+    New-Item -ItemType Directory -Force -Path "$in\lx-manual\plugins","$in\lx-manual\LeonidaExchange\lib","$in\lx-manual\scripts\leonida_exchange" | Out-Null
+    [IO.File]::WriteAllBytes("$in\lx-manual\plugins\LeonidaExchange.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0vise_core.dll`0")))
+    Put "$in\lx-manual\LeonidaExchange\leonida_exchange.luau" '-- lx main'
+    Put "$in\lx-manual\LeonidaExchange\lib\lx_market.luau" '-- lx market'
+    Put "$in\lx-manual\scripts\leonida_exchange\icon.png" 'png'
+    $lxOut = Add "$in\lx-manual"
+    $lxOk = (Test-Path -LiteralPath "$data\user-plugins\LeonidaExchange.asi") -and
+            (Test-Path -LiteralPath "$root\mods\vise\windows\LeonidaExchange\leonida_exchange.luau") -and
+            (Test-Path -LiteralPath "$root\mods\vise\windows\LeonidaExchange\lib\lx_market.luau") -and
+            (Test-Path -LiteralPath "$data\user-scripts\leonida_exchange\icon.png") -and
+            (-not (Test-Path -LiteralPath "$data\user-scripts\leonida_exchange.luau"))
+    Check 'Leonida Exchange manual layout installs plugin, windows/LeonidaExchange, icon and cleans stale script' ($lxOk -and $lxOut -notmatch 'Not copied')
+    # Win64 layout (runtime\plugins + scripts\lib + tools\Leonida-Recover.exe)
+    New-Item -ItemType Directory -Force -Path "$in\lx-win64\Leonida-Exchange\runtime\plugins","$in\lx-win64\Leonida-Exchange\scripts\lib","$in\lx-win64\Leonida-Exchange\scripts\leonida_exchange","$in\lx-win64\Leonida-Exchange\tools" | Out-Null
+    [IO.File]::WriteAllBytes("$in\lx-win64\Leonida-Exchange\runtime\plugins\LeonidaExchange.asi", ($pe + [Text.Encoding]::ASCII.GetBytes("`0vise_core.dll`0")))
+    Put "$in\lx-win64\Leonida-Exchange\scripts\leonida_exchange.luau" '-- lx win64'
+    Put "$in\lx-win64\Leonida-Exchange\scripts\lib\lx_view.luau" '-- lx view'
+    Put "$in\lx-win64\Leonida-Exchange\tools\Leonida-Recover.exe" 'rec'
+    Put "$in\lx-win64\Leonida-Exchange\scripts\leonida_exchange\icon.png" 'png2'
+    $lx2Out = Add "$in\lx-win64"
+    $lx2Ok = (Test-Path -LiteralPath "$root\mods\vise\windows\LeonidaExchange\lib\lx_view.luau") -and
+             (Test-Path -LiteralPath "$root\mods\vise\windows\LeonidaExchange\Leonida-Recover.exe") -and
+             ((Text "$root\mods\vise\windows\LeonidaExchange\leonida_exchange.luau") -eq '-- lx win64')
+    Check 'Leonida Exchange win64 layout installs plugin, windows/LeonidaExchange and icon cleanly' ($lx2Ok -and $lx2Out -notmatch 'Not copied')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'

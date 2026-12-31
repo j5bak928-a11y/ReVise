@@ -169,6 +169,55 @@ function Add-LootGoblin($work, [string]$dir, [string]$mods, [string]$data) {
     }
 }
 
+function Find-LeonidaExchange([string]$dir) {
+    $candidates = @($dir)
+    $subs = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue)
+    $files = @(Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue)
+    if ($subs.Count -eq 1 -and $files.Count -eq 0) { $candidates += $subs[0].FullName }
+    foreach ($c in $candidates) {
+        # Manual ZIP layout: plugins\LeonidaExchange.asi + LeonidaExchange\leonida_exchange.luau
+        if ((Test-Path -LiteralPath (Join-Path $c 'plugins\LeonidaExchange.asi') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $c 'LeonidaExchange\leonida_exchange.luau') -PathType Leaf)) {
+            return [pscustomobject]@{ Root = $c; Layout = 'manual' }
+        }
+        # Full Windows ZIP layout: runtime\plugins\LeonidaExchange.asi + scripts\leonida_exchange.luau
+        if ((Test-Path -LiteralPath (Join-Path $c 'runtime\plugins\LeonidaExchange.asi') -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $c 'scripts\leonida_exchange.luau') -PathType Leaf)) {
+            return [pscustomobject]@{ Root = $c; Layout = 'win64' }
+        }
+    }
+    return $null
+}
+
+function Add-LeonidaExchange($work, $lx, [string]$mods, [string]$data) {
+    $root = $lx.Root
+    $winLx = Join-Path $mods 'vise\windows\LeonidaExchange'
+    $asiPath = if ($lx.Layout -eq 'manual') { Join-Path $root 'plugins\LeonidaExchange.asi' } else { Join-Path $root 'runtime\plugins\LeonidaExchange.asi' }
+    $plugin = Get-Item -LiteralPath $asiPath -Force
+    $target = Add-Library $work $plugin (Get-LibraryKind $plugin) $mods $data
+    if ($target) {
+        if ($lx.Layout -eq 'manual') {
+            Add-Tree $work (Join-Path $root 'LeonidaExchange') $winLx
+        } else {
+            $work.Files.Add([pscustomobject]@{ From = (Join-Path $root 'scripts\leonida_exchange.luau'); To = (Join-Path $winLx 'leonida_exchange.luau') })
+            $libDir = Join-Path $root 'scripts\lib'
+            if (Test-Path -LiteralPath $libDir -PathType Container) { Add-Tree $work $libDir (Join-Path $winLx 'lib') }
+            $rec = Join-Path $root 'tools\Leonida-Recover.exe'
+            if (Test-Path -LiteralPath $rec -PathType Leaf) { $work.Files.Add([pscustomobject]@{ From = $rec; To = (Join-Path $winLx 'Leonida-Recover.exe') }) }
+        }
+        $iconDir = Join-Path $root 'scripts\leonida_exchange'
+        if (Test-Path -LiteralPath $iconDir -PathType Container) {
+            Add-Tree $work $iconDir "$data\user-scripts\leonida_exchange"
+        }
+        # Clean up any stale standalone script copy from older ReVISE installs so vise-luau doesn't double-load it.
+        $stale = "$data\user-scripts\leonida_exchange.luau"
+        if (Test-Path -LiteralPath $stale -PathType Leaf) {
+            $work.Relocate.Add([pscustomobject]@{ OldLib = $stale; OldDir = "$data\user-scripts"; Target = $winLx; Stem = '__lx_stale__' })
+        }
+    }
+    Mark-SkippedTree $work $root
+}
+
 function Set-ClipboardText([string]$text) {
     try { [System.Windows.Forms.Clipboard]::SetText($text) } catch {}
 }
@@ -578,8 +627,10 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
         if ($item.PSIsContainer) {
             $ows = Find-Outfitters $item.FullName
             $lg = if (-not $ows) { Find-LootGoblin $item.FullName } else { $null }
+            $lx = if (-not $ows -and -not $lg) { Find-LeonidaExchange $item.FullName } else { $null }
             if ($ows) { Add-Outfitters $work $ows $false $item.Name $mods }
             elseif ($lg) { Add-LootGoblin $work $lg $mods $data }
+            elseif ($lx) { Add-LeonidaExchange $work $lx $mods $data }
             else {
                 Add-Folder $work $item.FullName $mods $data
                 if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $item.FullName }
@@ -590,8 +641,10 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
             try { [IO.Compression.ZipFile]::ExtractToDirectory($item.FullName, $to) } catch { $work.Notes.Add("$($item.Name): cannot be unpacked."); continue }
             $ows = Find-Outfitters $to
             $lg = if (-not $ows) { Find-LootGoblin $to } else { $null }
+            $lx = if (-not $ows -and -not $lg) { Find-LeonidaExchange $to } else { $null }
             if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
             elseif ($lg) { Add-LootGoblin $work $lg $mods $data }
+            elseif ($lx) { Add-LeonidaExchange $work $lx $mods $data }
             else {
                 Add-Folder $work $to $mods $data
                 if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $to }
@@ -603,8 +656,10 @@ function Get-Work([string[]]$paths, [string]$mods, [string]$temp) {
             if ($res -ne 'ok') { $work.Notes.Add("$($item.Name): cannot be unpacked here. Turn it into a ZIP and try again."); continue }
             $ows = Find-Outfitters $to
             $lg = if (-not $ows) { Find-LootGoblin $to } else { $null }
+            $lx = if (-not $ows -and -not $lg) { Find-LeonidaExchange $to } else { $null }
             if ($ows) { Add-Outfitters $work $ows $true $item.BaseName $mods }
             elseif ($lg) { Add-LootGoblin $work $lg $mods $data }
+            elseif ($lx) { Add-LeonidaExchange $work $lx $mods $data }
             else {
                 Add-Folder $work $to $mods $data
                 if ($before -ne $work.Files.Count + $work.Mods.Count + $work.Notes.Count) { Note-Unaccounted $work $to }
