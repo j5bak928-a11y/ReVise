@@ -4,6 +4,7 @@
 #include "runtime_shutdown.hpp"
 #include "stream_hook.hpp"
 #include "stream_index.hpp"
+#include "byte_ranges.hpp"
 #include "table_merge.hpp"
 #include "vfs_config.hpp"
 #include "vfs_index.hpp"
@@ -807,6 +808,7 @@ struct PackageVfsRoots {
     std::vector<std::filesystem::path> stream;
     std::vector<vise_vfs::xml_presets::PresetRoot> patches;
     std::vector<vise_vfs::table_merge::PackageTables> tables;
+    std::vector<vise_vfs::byte_ranges::PackageRanges> ranges;
 };
 
 PackageVfsRoots collect_package_vfs_roots(VfsRuntime& rt) {
@@ -835,6 +837,9 @@ PackageVfsRoots collect_package_vfs_roots(VfsRuntime& rt) {
         }
         if (auto dir = vise::mod_package::package_subdir_if_valid(entry, "tables"); !dir.empty()) {
             roots.tables.push_back(vise_vfs::table_merge::PackageTables{entry.id, std::move(dir)});
+        }
+        if (auto dir = vise::mod_package::package_subdir_if_valid(entry, "ranges"); !dir.empty()) {
+            roots.ranges.push_back(vise_vfs::byte_ranges::PackageRanges{entry.id, std::move(dir)});
         }
     }
     return roots;
@@ -1011,6 +1016,48 @@ std::vector<std::filesystem::path> merge_tables(VfsRuntime& rt, const PackageVfs
         stream.insert(stream.begin(), out_dir);
     }
     return stream;
+}
+
+// Validates packages/<id>/ranges/ranges.json (vise.byte_ranges.v1) against the title files.
+// On WingVIn, live Win32/DirectStorage read interception needs a host file-read hook.
+void load_byte_ranges(VfsRuntime& rt, const PackageVfsRoots& roots, const char* label) {
+    namespace br = vise_vfs::byte_ranges;
+    if (!rt.config.enable_byte_ranges || roots.ranges.empty()) {
+        return;
+    }
+    if (rt.title_root.empty()) {
+        std::string tried;
+        rt.title_root = find_title_root(tried);
+        if (rt.title_root.empty()) {
+            log_msg(rt.host, VISE_LOG_WARN,
+                    "[vise-vfs] byte ranges (" + std::string(label) + "): game folder not found; tried:" + tried);
+            return;
+        }
+    }
+    br::LoadReport report;
+    std::shared_ptr<const br::Snapshot> snap;
+    try {
+        snap = br::load(roots.ranges, rt.title_root, report);
+    } catch (const std::exception& ex) {
+        log_msg(rt.host, VISE_LOG_WARN,
+                std::string("[vise-vfs] byte ranges (") + label + "): failed (" + ex.what() + ")");
+        return;
+    }
+    const bool problems = report.skipped > 0u || report.bad_manifests > 0u;
+    log_msg(rt.host, problems ? VISE_LOG_WARN : VISE_LOG_INFO, br::format_summary(report, label));
+    for (const std::string& message : report.messages) {
+        log_msg(rt.host, VISE_LOG_WARN, "[vise-vfs] byte ranges: " + message);
+    }
+    if (report.dropped_messages > 0u) {
+        log_msg(rt.host, VISE_LOG_WARN,
+                "[vise-vfs] byte ranges: " + std::to_string(report.dropped_messages) + " more line(s) not shown");
+    }
+    if (snap && report.loaded > 0u) {
+        log_msg(rt.host, VISE_LOG_WARN,
+                "[vise-vfs] byte ranges: " + std::to_string(report.loaded) +
+                    " range(s) validated across " + std::to_string(report.files) +
+                    " file(s); live serving on WingVIn requires a WingVIn host file-read hook (not yet available)");
+    }
 }
 
 void scan_xml_patches(VfsRuntime& rt,
@@ -1781,6 +1828,7 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
         const auto override_roots = combine_override_roots(*rt, pkg_roots.overrides);
         rt->pkg_patch_roots = combine_patch_roots(*rt, pkg_roots.patches);
         rt->pkg_stream_roots = merge_tables(*rt, pkg_roots, "hot-rescan");
+        load_byte_ranges(*rt, pkg_roots, "hot-rescan");
         const auto st = rt->index.scan(
             rt->mods_dir, rt->config.max_files, rt->config.allow_rpf_overrides, override_roots);
         format_scan_summary(*rt, st, "hot-rescan");
@@ -1998,6 +2046,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         const auto pkg_roots = collect_package_vfs_roots(*rt);
         rt->pkg_patch_roots = pkg_roots.patches;
         rt->pkg_stream_roots = merge_tables(*rt, pkg_roots, "initial scan");
+        load_byte_ranges(*rt, pkg_roots, "initial scan");
 
         const auto scan_stats = rt->index.scan(
             rt->mods_dir, rt->config.max_files, rt->config.allow_rpf_overrides, pkg_roots.overrides);
