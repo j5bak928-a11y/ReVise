@@ -7519,6 +7519,7 @@ bool pengvin_vise_init(const pengvin_host_api_t* host, const char* scripts_dir) 
         std::scoped_lock dispatch_lock(g_dispatch_mutex);
         try {
             load_native_plugins(std::filesystem::path(g_mod_dir) / g_core_config.plugins_dir);
+            load_startup_user_plugins();
         } catch (...) {
             log_unfiltered(VISE_LOG_ERROR, "native plugin directory load failed");
         }

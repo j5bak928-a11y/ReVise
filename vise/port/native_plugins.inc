@@ -385,6 +385,61 @@ std::vector<vise::port::PluginFolder> g_native_folders;         // g_native_fold
 std::size_t g_native_folders_loaded = 0u;           // g_native_folders_mutex
 std::atomic<bool> g_native_folders_pending{false};
 vise::port::LoadedPluginFiles g_native_folder_files;  // script thread
+std::set<std::u8string> g_startup_user_plugins;       // loaded during pengvin_vise_init
+
+bool is_startup_user_plugin(const std::filesystem::path& file)
+{
+    // Pack loaders like VI Interiors (addon-packs.asi) must hook pack reading before the game enters the world.
+    return vise::port::folded_name(file) == u8"addon-packs.asi";
+}
+
+// Caller holds g_dispatch_mutex inside pengvin_vise_init (before WingVIn mounts game packs).
+void load_startup_user_plugins() noexcept
+{
+    if (!g_plugin_manager || !g_core)
+        return;
+    try {
+        std::vector<vise::port::PluginFolder> folders;
+        {
+            std::scoped_lock lock(g_native_folders_mutex);
+            for (const auto& f : g_native_folders) {
+                if (f.own)
+                    folders.push_back(f);
+            }
+        }
+        for (const auto& folder : folders) {
+            for (const auto& file : vise::port::plugin_files(folder.dir)) {
+                if (!is_startup_user_plugin(file))
+                    continue;
+                const auto key = vise::port::folded_name(file);
+                if (g_startup_user_plugins.contains(key))
+                    continue;
+                const std::string label = "'" + path_utf8(file.filename()) + "' of " + folder.name;
+#ifdef _WIN32
+                wingvin_d3d12_note_mod_binary(file.c_str());
+                for (int i = 0; i < 4; ++i)
+                    (void)wingvin_near_give();
+#endif
+                const auto load_t0 = std::chrono::steady_clock::now();
+                const auto result = g_plugin_manager->load_plugin(
+                    file, {folder.dir, std::filesystem::path(g_mod_dir) / "windows"}, false);
+                const auto load_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - load_t0).count();
+                if (result.status == VISE_OK) {
+                    g_native_folder_files.add(file);
+                    g_startup_user_plugins.insert(key);
+                    log_unfiltered(VISE_LOG_INFO,
+                                   "loaded plugin " + label + " (startup, " + std::to_string(load_ms) + " ms)");
+                } else {
+                    log_unfiltered(VISE_LOG_ERROR, "plugin " + label + ": " + result.message);
+                }
+            }
+        }
+        publish_plugin_counts(g_plugin_manager->counts());
+    } catch (...) {
+        log_unfiltered(VISE_LOG_ERROR, "loading startup plugins failed");
+    }
+}
 
 // Script thread, caller holds g_dispatch_mutex.
 void load_native_folders() noexcept
@@ -405,6 +460,8 @@ void load_native_folders() noexcept
             for (const auto& file : vise::port::plugin_files(folder.dir)) {
                 const std::string label = "'" + path_utf8(file.filename()) + "' of " +
                                           (folder.own ? folder.name : "mod '" + folder.name + "'");
+                if (folder.own && g_startup_user_plugins.contains(vise::port::folded_name(file)))
+                    continue;
                 if (g_native_folder_files.skip(folder, file)) {
                     log_unfiltered(VISE_LOG_WARN, "plugin " + label + " is not loaded: an installed mod has it already");
                     continue;
