@@ -117,16 +117,19 @@ namespace ReVISEApp
 
     public sealed class ReleaseInfo
     {
+        public string Tag = "";
         public string Version = "";
         public string Title = "";
         public string Body = "";
         public string HtmlUrl = "";
         public long AssetSizeBytes = 0;
+        public bool IsPrerelease = false;
     }
 
     public static class AppCore
     {
         public const string GitHubReleasesApi = "https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest";
+        public const string GitHubReleasesListApi = "https://api.github.com/repos/j5bak928-a11y/ReVise/releases?per_page=15";
         public const string GitHubBugFormUrl = "https://github.com/j5bak928-a11y/ReVise/issues/new?template=bug_report.yml";
 
         private static readonly HashSet<string> BuiltInLibs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -746,7 +749,7 @@ namespace ReVISEApp
             ScanPackagesFolder(Path.Combine(dataDir, @"packages\disabled"), false, list, lastRun);
 
             // 6. Other WingVIn native mods in mods/<id>/mod.toml (skipping vise itself)
-            ScanWingVInMods(modsDir, list);
+            ScanWingVInMods(modsDir, list, seenStems);
 
             // 7. Detect clashes (Native Quit + Outfitters, or duplicate mod in early + user-plugins)
             bool owsActive = list.Any(m => m.Id == "leonida-outfitters" && m.Enabled);
@@ -1036,7 +1039,7 @@ namespace ReVISEApp
             catch { }
         }
 
-        private static void ScanWingVInMods(string modsDir, List<ModEntry> list)
+        private static void ScanWingVInMods(string modsDir, List<ModEntry> list, Dictionary<string, List<string>> seenStems)
         {
             if (!Directory.Exists(modsDir)) return;
             string statePath = Path.Combine(modsDir, @".pengvin\state.toml");
@@ -1055,9 +1058,17 @@ namespace ReVISEApp
                     Match nm = Regex.Match(text, @"(?m)^\s*name\s*=\s*""([^""]+)""");
                     Match vm = Regex.Match(text, @"(?m)^\s*version\s*=\s*""([^""]+)""");
                     Match dm = Regex.Match(text, @"(?m)^\s*description\s*=\s*""([^""]+)""");
+                    Match lm = Regex.Match(text, @"(?m)^\s*library\s*=\s*""([^""]+)""");
+                    string manifestPath = Path.Combine(sub.FullName, "dll_loader.txt");
+                    bool isDllShim = (lm.Success && lm.Groups[1].Value.Equals("dll_mod_loader.dll", StringComparison.OrdinalIgnoreCase))
+                                     || File.Exists(manifestPath);
 
                     bool on;
-                    if (!enabledMap.TryGetValue(id, out on)) on = false;
+                    if (!enabledMap.TryGetValue(id, out on))
+                    {
+                        Match em = Regex.Match(text, @"(?m)^\s*enabled\s*=\s*(true|false)");
+                        on = em.Success && em.Groups[1].Value.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    }
 
                     ModEntry entry = new ModEntry();
                     entry.Id = "wingvin:" + id.ToLowerInvariant();
@@ -1065,8 +1076,8 @@ namespace ReVISEApp
                     entry.Name = nm.Success ? nm.Groups[1].Value : NiceModName(id);
                     entry.Version = vm.Success ? vm.Groups[1].Value : null;
                     entry.Description = dm.Success ? dm.Groups[1].Value : null;
-                    entry.Category = ModCategory.WingVInMod;
-                    entry.CategoryLabel = "WingVIn Mod";
+                    entry.Category = isDllShim ? ModCategory.Early : ModCategory.WingVInMod;
+                    entry.CategoryLabel = isDllShim ? "DLL mod" : "WingVIn Mod";
                     entry.PrimaryPath = sub.FullName;
                     entry.FolderPath = sub.FullName;
                     entry.Enabled = on;
@@ -1074,7 +1085,28 @@ namespace ReVISEApp
                     entry.CanRemove = true;
                     entry.Status = ModStatus.Ready;
                     entry.StatusLabel = "Ready";
-                    entry.Reason = on ? "Enabled in WingVIn." : "Turned off in WingVIn.";
+                    entry.Reason = isDllShim
+                        ? (on ? "Loaded via ReVISE DLL shim." : "Turned off in WingVIn.")
+                        : (on ? "Enabled in WingVIn." : "Turned off in WingVIn.");
+                    if (isDllShim && on && File.Exists(manifestPath) && seenStems != null)
+                    {
+                        foreach (string rawLine in File.ReadAllLines(manifestPath))
+                        {
+                            string line = rawLine.TrimStart('\uFEFF').Split('#')[0].Trim();
+                            if (string.IsNullOrEmpty(line) || line.IndexOfAny(new[] { '/', '\\', ':' }) >= 0) continue;
+                            if (line.Equals("dll_mod_loader.dll", StringComparison.OrdinalIgnoreCase)) continue;
+                            string stem = Path.GetFileNameWithoutExtension(line);
+                            if (string.IsNullOrEmpty(stem)) continue;
+                            List<string> places;
+                            if (!seenStems.TryGetValue(stem, out places))
+                            {
+                                places = new List<string>();
+                                seenStems[stem] = places;
+                            }
+                            string label = "mods\\" + sub.Name;
+                            if (!places.Contains(label)) places.Add(label);
+                        }
+                    }
                     list.Add(entry);
                 }
             }
@@ -1410,14 +1442,17 @@ namespace ReVISEApp
             if (string.IsNullOrEmpty(json)) return null;
             string tag = ExtractJsonString(json, "tag_name");
             if (string.IsNullOrEmpty(tag)) return null;
-            Match m = Regex.Match(tag, @"^v?(\d+\.\d+\.\d+)$");
+            Match m = Regex.Match(tag, @"^v?(\d+\.\d+\.\d+(?:-(?:rc|beta|alpha)[A-Za-z0-9.]*)?)$", RegexOptions.IgnoreCase);
             if (!m.Success) return null;
 
             ReleaseInfo info = new ReleaseInfo();
+            info.Tag = tag;
             info.Version = m.Groups[1].Value;
             info.Title = ExtractJsonString(json, "name") ?? ("ReVISE " + info.Version);
             info.Body = (ExtractJsonString(json, "body") ?? "").Replace("\r\n", "\n").Trim();
             info.HtmlUrl = ExtractJsonString(json, "html_url") ?? "https://github.com/j5bak928-a11y/ReVise/releases/latest";
+            info.IsPrerelease = Regex.IsMatch(json, @"""prerelease""\s*:\s*true\b", RegexOptions.IgnoreCase)
+                                || info.Version.IndexOf('-') >= 0;
 
             string assetName = "ReVISE-" + info.Version + ".zip";
             int nameIdx = json.IndexOf("\"" + assetName + "\"", StringComparison.OrdinalIgnoreCase);
@@ -1429,6 +1464,110 @@ namespace ReVISEApp
                 if (sm.Success && long.TryParse(sm.Groups[1].Value, out sz)) info.AssetSizeBytes = sz;
             }
             return info;
+        }
+
+        public static ReleaseInfo ParseLatestPrereleaseFromListJson(string listJson)
+        {
+            if (string.IsNullOrEmpty(listJson)) return null;
+            ReleaseInfo best = null;
+            int depth = 0;
+            int objStart = -1;
+            bool inStr = false;
+            bool esc = false;
+            for (int i = 0; i < listJson.Length; i++)
+            {
+                char c = listJson[i];
+                if (inStr)
+                {
+                    if (esc) { esc = false; }
+                    else if (c == '\\') { esc = true; }
+                    else if (c == '"') { inStr = false; }
+                    continue;
+                }
+                if (c == '"') { inStr = true; continue; }
+                if (c == '{')
+                {
+                    if (depth == 0) objStart = i;
+                    depth++;
+                }
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0 && objStart >= 0)
+                    {
+                        string obj = listJson.Substring(objStart, i - objStart + 1);
+                        objStart = -1;
+                        if (Regex.IsMatch(obj, @"""draft""\s*:\s*true\b", RegexOptions.IgnoreCase)) continue;
+                        if (!Regex.IsMatch(obj, @"""prerelease""\s*:\s*true\b", RegexOptions.IgnoreCase)) continue;
+                        ReleaseInfo rel = ParseGitHubReleaseJson(obj);
+                        if (rel == null) continue;
+                        rel.IsPrerelease = true;
+                        if (best == null || CompareVersions(rel.Version, best.Version) > 0)
+                        {
+                            best = rel;
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        public static ReleaseInfo FetchLatestGitHubPrerelease(string currentVersion)
+        {
+            ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(GitHubReleasesListApi);
+            req.UserAgent = "ReVISE/" + (string.IsNullOrEmpty(currentVersion) ? "0.2.7" : currentVersion);
+            req.Timeout = 10000;
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                return ParseLatestPrereleaseFromListJson(sr.ReadToEnd());
+            }
+        }
+
+        private static int ComparePrereleasePart(string a, string b)
+        {
+            string[] pa = Regex.Split(a ?? "", @"(?<=\d)(?=\D)|(?<=\D)(?=\d)|\.");
+            string[] pb = Regex.Split(b ?? "", @"(?<=\d)(?=\D)|(?<=\D)(?=\d)|\.");
+            int max = Math.Max(pa.Length, pb.Length);
+            for (int i = 0; i < max; i++)
+            {
+                if (i >= pa.Length) return -1;
+                if (i >= pb.Length) return 1;
+                if (pa[i].Length == 0 && pb[i].Length == 0) continue;
+                int na, nb;
+                bool isa = int.TryParse(pa[i], out na);
+                bool isb = int.TryParse(pb[i], out nb);
+                if (isa && isb)
+                {
+                    if (na != nb) return na.CompareTo(nb);
+                }
+                else
+                {
+                    int cmp = string.Compare(pa[i], pb[i], StringComparison.OrdinalIgnoreCase);
+                    if (cmp != 0) return cmp;
+                }
+            }
+            return 0;
+        }
+
+        public static int CompareVersions(string candidate, string current)
+        {
+            if (string.IsNullOrEmpty(candidate) && string.IsNullOrEmpty(current)) return 0;
+            if (string.IsNullOrEmpty(candidate)) return -1;
+            if (string.IsNullOrEmpty(current)) return 1;
+            Match ma = Regex.Match(candidate.Trim().TrimStart('v', 'V'), @"^(\d+\.\d+\.\d+)(?:-(.+))?$");
+            Match mb = Regex.Match(current.Trim().TrimStart('v', 'V'), @"^(\d+\.\d+\.\d+)(?:-(.+))?$");
+            if (!ma.Success || !mb.Success)
+                return string.Compare(candidate, current, StringComparison.OrdinalIgnoreCase);
+            int baseCmp = new Version(ma.Groups[1].Value).CompareTo(new Version(mb.Groups[1].Value));
+            if (baseCmp != 0) return baseCmp;
+            bool preA = ma.Groups[2].Success;
+            bool preB = mb.Groups[2].Success;
+            if (!preA && !preB) return 0;
+            if (!preA) return 1;  // stable > pre-release
+            if (!preB) return -1; // pre-release < stable
+            return ComparePrereleasePart(ma.Groups[2].Value, mb.Groups[2].Value);
         }
 
         public static string FormatChangelogText(string markdown)
@@ -1481,7 +1620,7 @@ namespace ReVISEApp
             try
             {
                 if (string.IsNullOrEmpty(candidate) || string.IsNullOrEmpty(current)) return false;
-                return new Version(candidate) > new Version(current);
+                return CompareVersions(candidate, current) > 0;
             }
             catch { return false; }
         }

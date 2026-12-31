@@ -85,5 +85,16 @@ try {
         (Text "$appDir\ReVISE.exe.new") -eq 'new-app-exe-v14' -and
         (Text "$appDir\ReVISE.exe") -eq 'old-app-exe'
     )
+    # RC / pre-release update installs cleanly via -IncludePrerelease -Tag when mod.toml holds the base version.
+    Put "$new\mod.toml" "version = `"0.2.15`"`n"
+    Put "$new\vise.dll" 'v15-rc1-dll'
+    Remove-Item -LiteralPath "$base\new\ReVISE.exe" -Force -ErrorAction SilentlyContinue
+    Release '0.2.15-rc1'
+    $rcOut = (powershell -NoProfile -ExecutionPolicy Bypass -STA -File (Join-Path $PSScriptRoot 'update.ps1') -Folder $root -Quiet -IncludePrerelease -Tag 'v0.2.15-rc1' -Api "$address/latest.json" | Out-String)
+    Check 'RC pre-release update installs cleanly with base mod.toml version' (
+        $rcOut -match '0\.2\.15-rc1 is installed' -and
+        (Text "$vise\vise.dll") -eq 'v15-rc1-dll' -and
+        (Text "$vise\mod.toml") -match '0\.2\.15'
+    )
 } finally { try { Invoke-WebRequest -Uri "$address/stop" -UseBasicParsing -TimeoutSec 2 | Out-Null } catch {}; Remove-Job $server -Force; Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }

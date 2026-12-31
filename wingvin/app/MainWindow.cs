@@ -175,6 +175,9 @@ namespace ReVISEApp
         private CrashAnalysis _crash = new CrashAnalysis();
         private string _latestGitHubVersion;
         private ReleaseInfo _latestRelease;
+        private string _latestRcVersion;
+        private ReleaseInfo _latestRcRelease;
+        private ReleaseInfo _modalRelease;
         private DateTime _lastUpdateCheckUtc = DateTime.MinValue;
         private bool _updateCheckInFlight = false;
         private bool _wasDeactivated = false;
@@ -1382,9 +1385,17 @@ namespace ReVISEApp
             StackPanel vBody = (StackPanel)verCard.Child;
             vBody.Children.Add(new TextBlock { Text = "Installed in WingVIn: " + (_status.InstalledReVISEVersion ?? "Not installed"), FontSize = 13, Foreground = TextPrimary, Margin = new Thickness(0, 4, 0, 2) });
             vBody.Children.Add(new TextBlock { Text = "Bundled with this app: " + (_status.BundledReVISEVersion ?? "Not found beside ReVISE.exe"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 2) });
-            vBody.Children.Add(new TextBlock { Text = "Latest on GitHub: " + (_latestGitHubVersion ?? "Click Check GitHub"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 12) });
+            vBody.Children.Add(new TextBlock { Text = "Latest on GitHub: " + (_latestGitHubVersion ?? "Click Check GitHub"), FontSize = 12.5, Foreground = TextSecondary, Margin = new Thickness(0, 0, 0, 2) });
+            if (!string.IsNullOrEmpty(_latestRcVersion))
+            {
+                vBody.Children.Add(new TextBlock { Text = "Latest RC / beta: v" + _latestRcVersion, FontSize = 12.5, Foreground = PillAmberFg, Margin = new Thickness(0, 0, 0, 12) });
+            }
+            else
+            {
+                vBody.Children.Add(new TextBlock { Text = "", Height = 10 });
+            }
 
-            StackPanel btnRow = new StackPanel { Orientation = Orientation.Horizontal };
+            WrapPanel btnRow = new WrapPanel { Orientation = Orientation.Horizontal };
             bool installed = !string.IsNullOrEmpty(_status.InstalledReVISEVersion);
             bool bundledNewer = AppCore.IsVersionNewer(_status.BundledReVISEVersion, _status.InstalledReVISEVersion);
             bool installIsPrimary = !installed || bundledNewer;
@@ -1392,19 +1403,26 @@ namespace ReVISEApp
             string installLabel = !installed ? "Install ReVISE" : (bundledNewer ? ("Install Bundled v" + _status.BundledReVISEVersion) : "Reinstall Bundled ReVISE");
             Button installBtn = installIsPrimary ? MakePrimaryButton(installLabel, OnInstallReVISE) : MakeSecondaryButton(installLabel, OnInstallReVISE);
             installBtn.IsEnabled = _status.Found && !_status.Running && !string.IsNullOrEmpty(_bundledViseDir);
-            installBtn.Margin = new Thickness(0, 0, 8, 0);
+            installBtn.Margin = new Thickness(0, 0, 8, 6);
 
             bool githubNewer = installed && AppCore.IsVersionNewer(_latestGitHubVersion, _status.InstalledReVISEVersion);
             string updateLabel = githubNewer ? ("Update to v" + _latestGitHubVersion) : "Update from GitHub";
             Button updateBtn = installIsPrimary ? MakeSecondaryButton(updateLabel, OnUpdateReVISE) : MakePrimaryButton(updateLabel, OnUpdateReVISE);
             updateBtn.IsEnabled = _status.Found && !_status.Running && installed && !_busy;
-            updateBtn.Margin = new Thickness(0, 0, 8, 0);
+            updateBtn.Margin = new Thickness(0, 0, 8, 6);
+
+            bool rcNewer = installed && AppCore.IsVersionNewer(_latestRcVersion, _status.InstalledReVISEVersion);
+            string rcLabel = rcNewer ? ("Update to RC v" + _latestRcVersion) : "Check RC Updates";
+            Button rcBtn = MakeSecondaryButton(rcLabel, OnCheckRcUpdate);
+            rcBtn.IsEnabled = _status.Found && !_status.Running && installed && !_busy;
+            rcBtn.Margin = new Thickness(0, 0, 8, 6);
 
             Button backupBtn = MakeSecondaryButton("Backup Saves", OnBackupSaves);
             backupBtn.IsEnabled = _status.Found;
-            backupBtn.Margin = new Thickness(0, 0, 8, 0);
+            backupBtn.Margin = new Thickness(0, 0, 8, 6);
 
             Button shortcutBtn = MakeSecondaryButton("Create Desktop Shortcut", OnCreateDesktopShortcut);
+            shortcutBtn.Margin = new Thickness(0, 0, 0, 6);
             if (installIsPrimary)
             {
                 btnRow.Children.Add(installBtn);
@@ -1415,6 +1433,7 @@ namespace ReVISEApp
                 btnRow.Children.Add(updateBtn);
                 btnRow.Children.Add(installBtn);
             }
+            btnRow.Children.Add(rcBtn);
             btnRow.Children.Add(backupBtn);
             btnRow.Children.Add(shortcutBtn);
             vBody.Children.Add(btnRow);
@@ -1976,6 +1995,7 @@ namespace ReVISEApp
         private void ShowUpdateModal(ReleaseInfo rel)
         {
             if (_modalHost == null || rel == null) return;
+            _modalRelease = rel;
             _modalHost.Children.Clear();
 
             Border card = new Border();
@@ -2007,7 +2027,7 @@ namespace ReVISEApp
                 Padding = new Thickness(8, 2, 8, 2),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 Margin = new Thickness(0, 0, 0, 8),
-                Child = new TextBlock { Text = "UPDATE AVAILABLE", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = PillAmberFg }
+                Child = new TextBlock { Text = rel.IsPrerelease ? "PRE-RELEASE (RC)" : "UPDATE AVAILABLE", FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = PillAmberFg }
             };
             titleStack.Children.Add(badge);
 
@@ -2137,15 +2157,50 @@ namespace ReVISEApp
 
         private void HideUpdateModal(bool dismissed)
         {
-            if (dismissed && _latestRelease != null)
+            if (dismissed && _modalRelease != null)
             {
-                _dismissedUpdateVersion = _latestRelease.Version;
+                _dismissedUpdateVersion = _modalRelease.Version;
             }
+            _modalRelease = null;
             if (_modalHost != null)
             {
                 _modalHost.Visibility = Visibility.Collapsed;
                 _modalHost.Children.Clear();
             }
+        }
+
+        private void OnCheckRcUpdate(object sender, RoutedEventArgs e)
+        {
+            if (_busy) return;
+            string currentVer = _status.InstalledReVISEVersion ?? _status.BundledReVISEVersion;
+            SetBanner("Checking GitHub for RC / pre-release updates...", false);
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                ReleaseInfo rel = null;
+                string err = null;
+                try { rel = AppCore.FetchLatestGitHubPrerelease(currentVer); }
+                catch (Exception ex) { err = ex.Message; }
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (rel != null)
+                    {
+                        _latestRcRelease = rel;
+                        _latestRcVersion = rel.Version;
+                        if (_activeTab == "install") RenderActiveTab();
+                        if (_status.Found && !string.IsNullOrEmpty(_status.InstalledReVISEVersion))
+                        {
+                            ShowUpdateModal(rel);
+                        }
+                    }
+                    else
+                    {
+                        string msg = "No RC / pre-release build found on GitHub right now." + (string.IsNullOrEmpty(err) ? "" : (" " + err));
+                        _actionLog = msg;
+                        SetBanner(msg, !string.IsNullOrEmpty(err));
+                        if (_activeTab == "install") RenderActiveTab();
+                    }
+                });
+            });
         }
 
         private void StartConfirmedUpdate(ReleaseInfo rel)
@@ -2165,6 +2220,14 @@ namespace ReVISEApp
             }
             string ver = rel != null ? rel.Version : "newest";
             string args = "-Folder " + AppCore.PsQuote(_status.Folder) + " -AppDir " + AppCore.PsQuote(_appDir) + " -Quiet";
+            if (rel != null && !string.IsNullOrEmpty(rel.Tag))
+            {
+                args += " -Tag " + AppCore.PsQuote(rel.Tag);
+            }
+            if (rel != null && rel.IsPrerelease)
+            {
+                args += " -IncludePrerelease";
+            }
             _busy = true;
             _actionLog = "Downloading and installing ReVISE v" + ver + "...";
             SetBanner("Downloading and installing ReVISE v" + ver + "...", false);

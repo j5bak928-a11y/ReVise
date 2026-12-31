@@ -2,8 +2,10 @@
 # asks before it downloads, checks the ZIP against GitHub's checksum, and keeps the version it replaces.
 #   -Folder <WingVIn folder> -Quiet   update there without questions
 #   -AppDir <ReVISE app folder>       also update ReVISE.exe and bundled vise\ there
+#   -IncludePrerelease                check RC / beta pre-releases as well
+#   -Tag <release tag>                install a specific release tag (e.g. v0.2.8-rc1)
 #   -Api <address>                    another place to ask, for tests
-param([string]$Folder, [string]$AppDir, [switch]$Quiet, [string]$Api = 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest')
+param([string]$Folder, [string]$AppDir, [switch]$Quiet, [switch]$IncludePrerelease, [string]$Tag, [string]$Api = '')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression.FileSystem
@@ -11,6 +13,36 @@ Add-Type -AssemblyName System.Windows.Forms, System.IO.Compression.FileSystem
 $source = $PSScriptRoot
 $title = 'Update ReVISE'
 . (Join-Path $PSScriptRoot 'wingvin.ps1')
+
+function Compare-ReVISEVersion([string]$a, [string]$b) {
+    $ma = [regex]::Match(($a -replace '^[vV]', ''), '^(\d+\.\d+\.\d+)(?:-(.+))?$')
+    $mb = [regex]::Match(($b -replace '^[vV]', ''), '^(\d+\.\d+\.\d+)(?:-(.+))?$')
+    if (-not $ma.Success -or -not $mb.Success) { return [string]::Compare($a, $b, [StringComparison]::OrdinalIgnoreCase) }
+    $bc = ([version]$ma.Groups[1].Value).CompareTo([version]$mb.Groups[1].Value)
+    if ($bc -ne 0) { return $bc }
+    $pa = $ma.Groups[2].Value
+    $pb = $mb.Groups[2].Value
+    if (-not $pa -and -not $pb) { return 0 }
+    if (-not $pa) { return 1 }
+    if (-not $pb) { return -1 }
+    $sa = @([regex]::Split($pa, '(?<=\d)(?=\D)|(?<=\D)(?=\d)|\.'))
+    $sb = @([regex]::Split($pb, '(?<=\d)(?=\D)|(?<=\D)(?=\d)|\.'))
+    $max = [Math]::Max($sa.Count, $sb.Count)
+    for ($i = 0; $i -lt $max; $i++) {
+        if ($i -ge $sa.Count) { return -1 }
+        if ($i -ge $sb.Count) { return 1 }
+        [int]$na = 0; [int]$nb = 0
+        $ia = [int]::TryParse($sa[$i], [ref]$na)
+        $ib = [int]::TryParse($sb[$i], [ref]$nb)
+        if ($ia -and $ib) {
+            if ($na -ne $nb) { return $na.CompareTo($nb) }
+        } else {
+            $cc = [string]::Compare($sa[$i], $sb[$i], [StringComparison]::OrdinalIgnoreCase)
+            if ($cc -ne 0) { return $cc }
+        }
+    }
+    return 0
+}
 
 function Get-Version([string]$vise) {
     $file = Join-Path $vise 'mod.toml'
@@ -48,7 +80,7 @@ try {
     $new = $null
     $localVer = Get-Version $source
     $sameDir = $source.TrimEnd('\') -ieq $vise.TrimEnd('\')
-    if (-not $sameDir -and $localVer -and ([version]$localVer -gt [version]$old) -and (Test-Path -LiteralPath "$source\vise.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$source\install.ps1" -PathType Leaf)) {
+    if (-not $Tag -and -not $IncludePrerelease -and -not $sameDir -and $localVer -and ([version]$localVer -gt [version]$old) -and (Test-Path -LiteralPath "$source\vise.dll" -PathType Leaf) -and (Test-Path -LiteralPath "$source\install.ps1" -PathType Leaf)) {
         $new = $localVer
         if (-not $Quiet -and (Show-Text "ReVISE $new is in this folder. You have $old.`n`n$Folder`n`nInstall it now? Your mods, scripts and saves stay." 'YesNo' 'Question') -ne 'Yes') { exit 2 }
         while (@(Get-RunningFolder) -contains $Folder) {
@@ -57,11 +89,38 @@ try {
         }
         $from = $source
     } else {
-        Write-Host 'Asking GitHub for the newest ReVISE...'
-        $release = Invoke-RestMethod -Uri $Api -UserAgent "ReVISE/$old" -TimeoutSec 20
-        $new = [regex]::Match([string]$release.tag_name, '^v(\d+\.\d+\.\d+)$').Groups[1].Value
-        if (-not $new) { throw 'GitHub gave no version that this updater knows.' }
-        if ([version]$new -le [version]$old) { [void](Show-Text "You have the newest ReVISE: $old`n`n$Folder"); exit 0 }
+        Write-Host 'Asking GitHub for ReVISE release...'
+        $release = $null
+        if ($Api) {
+            $resp = Invoke-RestMethod -Uri $Api -UserAgent "ReVISE/$old" -TimeoutSec 20
+            if ($resp -is [array]) {
+                $release = @($resp | Where-Object { -not $_.draft -and ($IncludePrerelease -or -not $_.prerelease) }) |
+                    Sort-Object -Property { $_.tag_name } -Descending | Select-Object -First 1
+                if ($release) {
+                    foreach ($cand in @($resp | Where-Object { -not $_.draft -and ($IncludePrerelease -or -not $_.prerelease) })) {
+                        if ((Compare-ReVISEVersion $cand.tag_name $release.tag_name) -gt 0) { $release = $cand }
+                    }
+                }
+            } else {
+                $release = $resp
+            }
+        } elseif ($Tag) {
+            $safeTag = [uri]::EscapeDataString($Tag)
+            $release = Invoke-RestMethod -Uri "https://api.github.com/repos/j5bak928-a11y/ReVise/releases/tags/$safeTag" -UserAgent "ReVISE/$old" -TimeoutSec 20
+        } elseif ($IncludePrerelease) {
+            $list = Invoke-RestMethod -Uri 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases?per_page=15' -UserAgent "ReVISE/$old" -TimeoutSec 20
+            foreach ($cand in @($list | Where-Object { -not $_.draft })) {
+                if (-not $release -or (Compare-ReVISEVersion $cand.tag_name $release.tag_name) -gt 0) { $release = $cand }
+            }
+        } else {
+            $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/j5bak928-a11y/ReVise/releases/latest' -UserAgent "ReVISE/$old" -TimeoutSec 20
+        }
+        if (-not $release) { throw 'No matching ReVISE release was found on GitHub.' }
+        $newMatch = [regex]::Match([string]$release.tag_name, '^v?(\d+\.\d+\.\d+)(?:-(?:rc|beta|alpha)[A-Za-z0-9.]*)?$')
+        $new = [regex]::Match([string]$release.tag_name, '^v?(\d+\.\d+\.\d+(?:-(?:rc|beta|alpha)[A-Za-z0-9.]*)?)$').Groups[1].Value
+        $newBase = $newMatch.Groups[1].Value
+        if (-not $new -or -not $newBase) { throw 'GitHub gave no version that this updater knows.' }
+        if (-not $Tag -and (Compare-ReVISEVersion $new $old) -le 0) { [void](Show-Text "You have the newest ReVISE: $old`n`n$Folder"); exit 0 }
         $asset = @($release.assets | Where-Object { $_.name -eq "ReVISE-$new.zip" })[0]
         $sum = [regex]::Match([string]$asset.digest, '^sha256:([0-9a-fA-F]{64})$').Groups[1].Value
         if (-not $asset -or -not $sum) { throw "ReVISE $new has no ZIP with a checksum yet. Try again later." }
@@ -80,7 +139,7 @@ try {
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, "$temp\new")
         $zipRoot = "$temp\new"
         $from = "$temp\new\vise"
-        if ((Get-Version $from) -ne $new -or -not (Test-Path -LiteralPath "$from\vise.dll") -or -not (Test-Path -LiteralPath "$from\install.ps1")) { throw 'The ZIP is not a whole ReVISE. Nothing was changed.' }
+        if ((Get-Version $from) -ne $newBase -or -not (Test-Path -LiteralPath "$from\vise.dll") -or -not (Test-Path -LiteralPath "$from\install.ps1")) { throw 'The ZIP is not a whole ReVISE. Nothing was changed.' }
     }
 
     # Only ReVISE's own files: what players or mods put in mods\vise is not touched.
@@ -91,7 +150,8 @@ try {
 
     Write-Host 'Installing...'
     $said = & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -STA -File "$from\install.ps1" -Folder $Folder -Quiet
-    if ($LASTEXITCODE -ne 0 -or (Get-Version $vise) -ne $new) {
+    $expectedInstalled = if ($newBase) { $newBase } else { $new }
+    if ($LASTEXITCODE -ne 0 -or (Get-Version $vise) -ne $expectedInstalled) {
         Copy-Tree $kept $vise $names
         throw "ReVISE $old was put back. $said"
     }

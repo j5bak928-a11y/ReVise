@@ -89,7 +89,7 @@ function Get-LibraryKind([IO.FileInfo]$file) {
     return 'early'
 }
 
-function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Relocate = New-Object System.Collections.Generic.List[object]; Skipped = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); Outfitters = $null } }
+function New-Work { return [pscustomobject]@{ Files = New-Object System.Collections.Generic.List[object]; Text = New-Object System.Collections.Generic.List[object]; Mods = New-Object System.Collections.Generic.List[string]; Notes = New-Object System.Collections.Generic.List[string]; Enable = New-Object System.Collections.Generic.List[string]; Relocate = New-Object System.Collections.Generic.List[object]; Skipped = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase); Outfitters = $null } }
 
 function Mark-SkippedTree($work, [string]$dir) {
     foreach ($f in Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue) { [void]$work.Skipped.Add($f.FullName) }
@@ -374,6 +374,52 @@ function Add-Tree($work, [string]$from, [string]$to) {
     foreach ($file in Get-ChildItem -LiteralPath $from -File -Recurse -Force) { $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = Join-Path $to $file.FullName.Substring($base) }) }
 }
 
+function Get-DllShim([string]$mods) {
+    $shim = Join-Path $mods 'vise\dll_mod_loader.dll'
+    if (Test-Path -LiteralPath $shim -PathType Leaf) { return $shim }
+    return $null
+}
+
+function Get-DllModId([string]$hint) {
+    $id = ($hint -replace '\.(zip|7z)$', '' -replace '[^A-Za-z0-9_-]+', '-').Trim('-')
+    if ($id.Length -gt 60) { $id = $id.Substring(0, 60).TrimEnd('-') }
+    if (-not $id -or -not (Test-Id $id)) { $id = 'dll-mod' }
+    return $id
+}
+
+# Reads safe file names from a dll_loader.txt manifest in exact written order.
+function Get-DllLoaderEntries([string]$manifestPath) {
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { return @() }
+    $out = @()
+    foreach ($raw in [IO.File]::ReadAllLines($manifestPath)) {
+        $line = ($raw.TrimStart([char]0xFEFF) -split '#', 2)[0].Trim()
+        if (-not $line -or $line -match '[\\/:]' -or $line -in '.', '..' -or $line -ieq 'dll_mod_loader.dll') { continue }
+        $out += $line
+    }
+    return $out
+}
+
+# A WingVIn mod package: mod.toml (with version), the shim, dll_loader.txt, and the mod's DLLs.
+function Add-DllPackage($work, [string]$hint, [object[]]$dlls, [string]$mods, [string]$shim) {
+    $id = Get-DllModId $hint
+    $pkg = Join-Path $mods $id
+    $work.Files.Add([pscustomobject]@{ From = $shim; To = (Join-Path $pkg 'dll_mod_loader.dll') })
+    $names = @()
+    foreach ($dll in $dlls) {
+        $work.Files.Add([pscustomobject]@{ From = $dll.FullName; To = (Join-Path $pkg $dll.Name) })
+        $names += $dll.Name
+    }
+    $ver = Get-ReVISEVersion $mods
+    if (-not $ver) { $ver = '0.2.8' }
+    $safe = $hint -replace '"', "'"
+    $toml = "name = `"$safe`"`nversion = `"$ver`"`ndescription = `"Windows DLL mod, loaded by ReVISE's DLL shim.`"`nlibrary = `"dll_mod_loader.dll`"`nenabled = true`n"
+    $list = "# DLL files this shim loads, in order, one per line`n" + ($names -join "`n") + "`n"
+    $work.Text.Add([pscustomobject]@{ To = (Join-Path $pkg 'mod.toml'); Text = $toml })
+    $work.Text.Add([pscustomobject]@{ To = (Join-Path $pkg 'dll_loader.txt'); Text = $list })
+    $work.Enable.Add($id)
+    return $pkg
+}
+
 function Test-Id([string]$id) { return $id -match '^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$' }
 
 # Where a library of this name already is, other than in $target.
@@ -384,6 +430,17 @@ function Find-Same([string]$mods, [string]$data, [string]$target, [string]$stem)
         $hit = Get-ChildItem -LiteralPath $place -File | Where-Object { $_.BaseName -eq $stem -and $_.Extension -in '.asi', '.dll' } | Select-Object -First 1
         if ($hit) { return $hit.FullName }
     }
+    # Also check wrapped DLL mod packages using dll_loader.txt.
+    foreach ($dir in Get-ChildItem -LiteralPath $mods -Directory -ErrorAction SilentlyContinue) {
+        if ($dir.FullName -eq $target -or $dir.Name -like '.*' -or $dir.Name -ieq 'vise') { continue }
+        $manifest = Join-Path $dir.FullName 'dll_loader.txt'
+        foreach ($entry in (Get-DllLoaderEntries $manifest)) {
+            $candidate = Join-Path $dir.FullName $entry
+            if ((Test-Path -LiteralPath $candidate -PathType Leaf) -and ([IO.Path]::GetFileNameWithoutExtension($entry) -ieq $stem)) {
+                return $candidate
+            }
+        }
+    }
 }
 
 function Add-Library($work, [IO.FileInfo]$file, [string]$kind, [string]$mods, [string]$data) {
@@ -393,6 +450,29 @@ function Add-Library($work, [IO.FileInfo]$file, [string]$kind, [string]$mods, [s
         'broken' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): not a 64-bit Windows library."); return $null }
         'wingvin' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): a mod for WingVIn itself, but its mod.toml is missing."); return $null }
         'other' { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): made for a loader that ReVISE does not support."); return $null }
+    }
+    if ($file.Extension -eq '.dll' -and $kind -eq 'early') {
+        $shim = Get-DllShim $mods
+        if ($shim) {
+            $pkgTarget = Join-Path $mods (Get-DllModId $file.BaseName)
+            $same = Find-Same $mods $data $pkgTarget $file.BaseName
+            $movedFrom = $null
+            if ($same) {
+                $sameDir = Split-Path $same -Parent
+                if ($sameDir -eq "$data\early" -or $sameDir -eq "$data\user-plugins") {
+                    $work.Relocate.Add([pscustomobject]@{ OldLib = $same; OldDir = $sameDir; Target = $pkgTarget; Stem = $file.BaseName })
+                    $movedFrom = Split-Path $sameDir -Leaf
+                } else {
+                    [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): already there: $same"); return $null
+                }
+            }
+            $pkg = Add-DllPackage $work $file.BaseName @($file) $mods $shim
+            $label = 'DLL mod for WingVIn'
+            if ($movedFrom) { $label += ", moving old copy from $movedFrom" }
+            $work.Mods.Add("$($file.Name)  ($label)")
+            return $pkg
+        }
+        $work.Notes.Add('ReVISE DLL shim (dll_mod_loader.dll) is missing; adding to early instead.')
     }
     $target = if ($kind -eq 'plugin') { "$data\user-plugins" } else { "$data\early" }
     $same = Find-Same $mods $data $target $file.BaseName
@@ -446,6 +526,65 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
         if ($lib) { $siblingNeeds += $lib.Needs }
     }
     $hasPlugin = $kinds.Values -contains 'plugin'
+    $wrapLibs = @($libraries | Where-Object { $kinds[$_.Name] -eq 'early' } | Sort-Object Name)
+    if ($wrapLibs.Count -gt 0 -and -not $hasPlugin) {
+        $shim = Get-DllShim $mods
+        if ($shim) {
+            $hint = Split-Path $path -Leaf
+            $pkgTarget = Join-Path $mods (Get-DllModId $hint)
+            $movedFrom = @()
+            $toWrap = @()
+            foreach ($lib in $wrapLibs) {
+                $same = Find-Same $mods $data $pkgTarget $lib.BaseName
+                if ($same) {
+                    $sameDir = Split-Path $same -Parent
+                    if ($sameDir -eq "$data\early" -or $sameDir -eq "$data\user-plugins") {
+                        $work.Relocate.Add([pscustomobject]@{ OldLib = $same; OldDir = $sameDir; Target = $pkgTarget; Stem = $lib.BaseName })
+                        $movedFrom += (Split-Path $sameDir -Leaf)
+                    } else {
+                        [void]$work.Skipped.Add($lib.FullName)
+                        $work.Notes.Add("$($lib.Name): already there: $same")
+                        continue
+                    }
+                }
+                $toWrap += $lib
+            }
+            if ($toWrap.Count -gt 0) {
+                $pkg = Add-DllPackage $work $hint $toWrap $mods $shim
+                foreach ($file in $files) {
+                    if ($file.Extension -in '.asi', '.dll') { continue }
+                    if ($file.Extension -in '.luau', '.lua') {
+                        if ($file.Extension -eq '.lua') { [void]$work.Skipped.Add($file.FullName); $work.Notes.Add("$($file.Name): a Lua script for another loader; ReVISE runs .luau."); continue }
+                        $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = "$data\user-scripts\$($file.Name)" })
+                        continue
+                    }
+                    if ($file.Name -match $papers) { continue }
+                    if ($file.Name -match $modInstallers) {
+                        [void]$work.Skipped.Add($file.FullName)
+                        if ($file.Name -notmatch $modUninstallers) { $work.Notes.Add("You don't need $($file.Name), ReVISE already added the mod.") }
+                        continue
+                    }
+                    $work.Files.Add([pscustomobject]@{ From = $file.FullName; To = (Join-Path $pkg $file.Name) })
+                }
+                foreach ($sub in $folders) {
+                    if ($installerFolders -contains $sub.Name) {
+                        Mark-SkippedTree $work $sub.FullName
+                        $work.Notes.Add("$($sub.Name): mod installer folder, not copied.")
+                    } elseif ($known -contains $sub.Name -and ($sub.Name -ne 'scripts' -or (Test-HasOwnMods $sub.FullName))) {
+                        Add-Folder $work $sub.FullName $mods $data
+                    } else {
+                        Add-Tree $work $sub.FullName (Join-Path $pkg $sub.Name)
+                    }
+                }
+                $label = 'DLL mod for WingVIn'
+                $uniqMoved = @($movedFrom | Select-Object -Unique)
+                if ($uniqMoved.Count -gt 0) { $label += ", moving old copy from $($uniqMoved -join ', ')" }
+                $work.Mods.Add("$hint  ($label)")
+            }
+            return
+        }
+        $work.Notes.Add('ReVISE DLL shim (dll_mod_loader.dll) is missing; adding to early instead.')
+    }
     $targets = @()
     $rest = @()
     foreach ($file in $libraries) {
@@ -463,7 +602,8 @@ function Add-Folder($work, [string]$path, [string]$mods, [string]$data) {
     if (-not $libraries -and -not $scripts -and $rootInstallers -and $hasInstallerSub) {
         Mark-SkippedTree $work $path
         $vh = Join-Path $mods 'vise\windows\ViceHook.dll'
-        $work.Notes.Add("$($rootInstallers[0].Name): this mod has its own installer, so ReVISE did not copy its files. Run the mod's installer yourself; if it asks for VISE or ViceHook.dll, point it to $vh")
+        $vc = Join-Path $mods 'vise\windows\vise_core.dll'
+        $work.Notes.Add("$($rootInstallers[0].Name): this mod has its own installer, so ReVISE did not copy its files. Run the mod's installer yourself; if it asks for ViceHook.dll, point it to $vh (or $vc if it asks for vise_core.dll).")
         return
     }
     if ($targets) {
@@ -724,6 +864,19 @@ function Copy-Work($work, [string]$mods) {
         Copy-Item -LiteralPath $file.From -Destination $file.To -Force
         if ((Get-FileHash -LiteralPath $file.To).Hash -ne (Get-FileHash -LiteralPath $file.From).Hash) { throw "$($file.To) was not copied right." }
     }
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    foreach ($gen in $work.Text) {
+        Update-Window
+        if (Test-Path -LiteralPath $gen.To) {
+            if ([IO.File]::ReadAllText($gen.To) -eq $gen.Text) { continue }
+            $old = Join-Path $backup $gen.To.Substring($mods.TrimEnd('\').Length + 1)
+            New-Item -ItemType Directory -Force -Path (Split-Path $old) | Out-Null
+            Copy-Item -LiteralPath $gen.To -Destination $old
+            $replaced++
+        }
+        New-Item -ItemType Directory -Force -Path (Split-Path $gen.To) | Out-Null
+        [IO.File]::WriteAllText($gen.To, $gen.Text, $utf8)
+    }
     foreach ($id in $work.Enable) { Enable-Mod $mods $id }
     $text = ''
     if ($kept) { $text += "Your own settings were kept.`n" }
@@ -750,6 +903,7 @@ function Add-Mods([string[]]$paths, [string]$root) {
         $work = $open.Work
         if ($Plan) {
             $work.Files | ForEach-Object { $_.To.Substring($open.Mods.Length + 1) }
+            $work.Text | ForEach-Object { $_.To.Substring($open.Mods.Length + 1) }
             if ($work.Outfitters) {
                 "OUTFITTERS $($work.Outfitters.Source)"
                 foreach ($l in $work.Outfitters.Loose) { "LOOSE-OUTFITTERS $l" }

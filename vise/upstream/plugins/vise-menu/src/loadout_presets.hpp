@@ -1,6 +1,7 @@
 #pragma once
 
 #include "menu_settings.hpp"
+#include "weapon_loadout_logic.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -47,6 +48,7 @@ struct LoadoutPreset {
     bool no_reload = false;
     float fast_run_mult = 1.0f;
     uint32_t primary_weapon_hash = 0u;
+    std::vector<WeaponAttachment> primary_weapon_attachments{};
 
     // Saved world position
     bool has_position = false;
@@ -127,6 +129,12 @@ namespace loadout_detail {
     p.fast_run_mult = std::isfinite(p.fast_run_mult)
         ? std::clamp(p.fast_run_mult, 1.0f, 3.0f)
         : 1.0f;
+    if (p.primary_weapon_hash == 0u) {
+        p.primary_weapon_attachments.clear();
+    } else {
+        p.primary_weapon_attachments =
+            sanitize_weapon_attachments(p.primary_weapon_hash, std::move(p.primary_weapon_attachments));
+    }
     if (!std::isfinite(p.pos_x) || !std::isfinite(p.pos_y) || !std::isfinite(p.pos_z)) {
         p.has_position = false;
         p.pos_x = 0.0f;
@@ -282,8 +290,20 @@ public:
                << "\"super_jump\": " << (p.super_jump ? "true" : "false") << ", "
                << "\"infinite_ammo\": " << (p.infinite_ammo ? "true" : "false") << ", "
                << "\"no_reload\": " << (p.no_reload ? "true" : "false") << ", "
-               << num_buf
-               << "}";
+               << num_buf;
+            if (!p.primary_weapon_attachments.empty()) {
+                os << ", \"primary_weapon_attachments\": [";
+                for (std::size_t ai = 0u; ai < p.primary_weapon_attachments.size(); ++ai) {
+                    const WeaponAttachment& att = p.primary_weapon_attachments[ai];
+                    os << "{\"item\": " << static_cast<unsigned>(att.item_hash)
+                       << ", \"slot\": " << static_cast<unsigned>(att.slot_hash) << "}";
+                    if (ai + 1u < p.primary_weapon_attachments.size()) {
+                        os << ", ";
+                    }
+                }
+                os << "]";
+            }
+            os << "}";
             if (i + 1u < count) {
                 os << ",";
             }
@@ -363,6 +383,38 @@ public:
             }
             if (menu_settings_detail::find_json_number(obj, "primary_weapon_hash", dval)) {
                 (void)menu_settings_detail::try_double_to_u32(dval, p.primary_weapon_hash);
+            }
+            std::string_view att_arr;
+            if (menu_settings_detail::find_json_array(obj, "primary_weapon_attachments", att_arr)) {
+                std::size_t apos = 1u;
+                const std::size_t aend = att_arr.size() - 1u;
+                while (apos < aend && p.primary_weapon_attachments.size() < kMaxWeaponAttachments) {
+                    while (apos < aend &&
+                           (std::isspace(static_cast<unsigned char>(att_arr[apos])) || att_arr[apos] == ',')) {
+                        ++apos;
+                    }
+                    if (apos >= aend || att_arr[apos] != '{') {
+                        break;
+                    }
+                    const std::size_t aclose =
+                        menu_settings_detail::find_matching_delim(att_arr, apos, '{', '}');
+                    if (aclose == std::string_view::npos || aclose > aend) {
+                        break;
+                    }
+                    const std::string_view aobj = att_arr.substr(apos, aclose - apos + 1u);
+                    apos = aclose + 1u;
+
+                    WeaponAttachment att{};
+                    double aval = 0.0;
+                    if (menu_settings_detail::find_json_number(aobj, "item", aval) &&
+                        menu_settings_detail::try_double_to_u32(aval, att.item_hash) &&
+                        att.item_hash != 0u) {
+                        if (menu_settings_detail::find_json_number(aobj, "slot", aval)) {
+                            (void)menu_settings_detail::try_double_to_u32(aval, att.slot_hash);
+                        }
+                        p.primary_weapon_attachments.push_back(att);
+                    }
+                }
             }
             bool valid_pos = true;
             if (menu_settings_detail::find_json_number(obj, "pos_x", dval) &&

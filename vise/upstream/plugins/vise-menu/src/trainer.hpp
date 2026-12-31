@@ -613,6 +613,7 @@ public:
     [[nodiscard]] bool is_freecam_active() const noexcept;
     [[nodiscard]] bool is_first_person_active() const noexcept;
     [[nodiscard]] std::vector<uint32_t> saved_weapon_loadout_snapshot() const;
+    [[nodiscard]] std::vector<SavedWeaponEntry> saved_weapon_loadout_entries_snapshot() const;
 
     // Thread-safe recent vehicle spawn history helpers (last 10 spawned vehicles).
     void record_recent_vehicle_spawn(std::string_view model, std::string_view display_name,
@@ -1135,12 +1136,16 @@ private:
         bool awaiting_give_submit = false;
         scarlett::AsyncEntityTask give_task{};
         double elapsed_sec = 0.0;
+        std::vector<WeaponAttachment> attachments{};
+        bool reselect_after_attachments = false;
     };
 
     struct QueuedWeaponAcquire {
         uint32_t weapon_key = 0u;
         std::string display_name;
         uint32_t ammo_qty = 0u;
+        std::vector<WeaponAttachment> attachments{};
+        bool reselect_after_attachments = false;
     };
 
     struct AsyncTeleport {
@@ -1517,7 +1522,14 @@ private:
                                      std::optional<bool> addon_seat = std::nullopt);
     void apply_vehicle_preset_to_current(uint32_t preset_hash, const std::string& label);
     void begin_weapon_acquire(vise::NativeHandle ped, uint32_t weapon_key,
-                              const std::string& display_name, uint32_t ammo_qty);
+                              const std::string& display_name, uint32_t ammo_qty,
+                              std::vector<WeaponAttachment> attachments = {});
+    using InventoryChildSubmitFn = bool (*)(vise::NativeHandle ped,
+                                            const uint64_t parent_guid[2],
+                                            uint32_t item_hash,
+                                            uint32_t slot_hash,
+                                            uint32_t reason) noexcept;
+    void set_inventory_child_submit_fn_for_test(InventoryChildSubmitFn fn) noexcept;
     void begin_weapon_kit(vise::NativeHandle ped, std::size_t kit_index);
     void begin_weapon_loadout_preset(vise::NativeHandle ped, std::size_t preset_index);
     void save_current_weapon_loadout(vise::NativeHandle ped);
@@ -1782,7 +1794,7 @@ private:
     GarageStore garage_{};
     PropSetStore prop_sets_{};
     std::filesystem::path loadouts_path_override_;
-    std::vector<uint32_t> saved_weapon_loadout_;
+    std::vector<SavedWeaponEntry> saved_weapon_loadout_;
     uint32_t saved_weapon_loadout_active_ = 0u;
     bool has_pre_swap_spot_ = false;
     vise::Vec3 last_pre_swap_pos_{};
@@ -2029,6 +2041,7 @@ private:
     uint64_t cannon_preloaded_model_ = 0u;
     std::vector<TrackedBookmarkBlip> bookmark_blips_;
     std::vector<TrackedVehicleBlip> spawned_vehicle_blips_;
+    TrackedVehicleBlip registered_vehicle_blip_{};
     std::vector<SpawnedObjectEntry> spawned_objects_;
     SaveProtection save_protection_{};
     bool save_protection_enabled_ = true;

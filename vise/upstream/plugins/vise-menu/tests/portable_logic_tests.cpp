@@ -1213,6 +1213,116 @@ void test_loadout_presets() {
     }
 }
 
+void test_weapon_loadout_attachments() {
+    using namespace vise_menu;
+
+    constexpr uint32_t kKlose = 0x5875B5DCu;
+    constexpr uint32_t kSupp = 0x11112222u;
+    constexpr uint32_t kOptic = 0x33334444u;
+    constexpr uint32_t kMag = 0x55556666u;
+    constexpr uint32_t kMuzzleBrake = 0x77778888u;
+    constexpr uint32_t kAmmo9mm = 0x9999AAAAu;
+    constexpr uint32_t kSlotMuzzle = 0xAA000001u;
+    constexpr uint32_t kSlotOptic = 0xAA000002u;
+    constexpr uint32_t kSlotMag = 0xAA000003u;
+
+    // 1. sanitize_weapon_attachments: drops zero/self, deduplicates item & specific slot, caps at max.
+    {
+        std::vector<WeaponAttachment> raw = {
+            {0u, kSlotMuzzle},
+            {kKlose, kSlotMuzzle},                 // self hash dropped
+            {kSupp, kSlotMuzzle},                  // kept
+            {kSupp, kSlotOptic},                   // duplicate item_hash dropped
+            {kMuzzleBrake, kSlotMuzzle},           // conflicting specific slot dropped
+            {kOptic, kWeaponSlotIdNone},           // sentinel slot normalized to 0
+            {kMag, 0u},                            // unspecified slot allowed alongside another 0 slot
+        };
+        const auto clean = sanitize_weapon_attachments(kKlose, raw);
+        CHECK(clean.size() == 3u);
+        CHECK(clean[0].item_hash == kSupp && clean[0].slot_hash == kSlotMuzzle);
+        CHECK(clean[1].item_hash == kOptic && clean[1].slot_hash == 0u);
+        CHECK(clean[2].item_hash == kMag && clean[2].slot_hash == 0u);
+        CHECK(effective_attachment_slot(clean[0].slot_hash) == kSlotMuzzle);
+        CHECK(effective_attachment_slot(clean[1].slot_hash) == kWeaponSlotIdNone);
+
+        std::vector<WeaponAttachment> oversized;
+        for (uint32_t i = 1u; i <= 32u; ++i) {
+            oversized.push_back({0x10000000u + i, 0u});
+        }
+        CHECK(sanitize_weapon_attachments(kKlose, oversized).size() == kMaxWeaponAttachments);
+    }
+
+    // 2. select_captured_attachments: filters ammo & unequipped shop purchases when worn/mounted exist.
+    {
+        const std::vector<ObservedInventoryChild> inv_children = {
+            {kAmmo9mm, 0u, true, true},            // ammo excluded
+            {kSupp, kSlotMuzzle, true, false},     // worn -> kept with slot
+            {kMuzzleBrake, kSlotMuzzle, false, false}, // unequipped shop item -> excluded
+            {kMag, kSlotMag, false, false},        // mounted on CWeaponObject -> kept with slot
+        };
+        const std::vector<uint32_t> obj_mods = {kSupp, kMag, kOptic};
+        const auto selected = select_captured_attachments(kKlose, inv_children, obj_mods);
+        CHECK(selected.size() == 3u);
+        CHECK(selected[0] == (WeaponAttachment{kSupp, kSlotMuzzle}));
+        CHECK(selected[1] == (WeaponAttachment{kMag, kSlotMag}));
+        CHECK(selected[2] == (WeaponAttachment{kOptic, 0u})); // object-only mod preserved
+    }
+
+    // 3. select_captured_attachments: holstered weapon with no worn bits and no live object falls back to non-ammo children.
+    {
+        const std::vector<ObservedInventoryChild> holstered = {
+            {kAmmo9mm, 0u, false, true},
+            {kSupp, kSlotMuzzle, false, false},
+            {kOptic, kSlotOptic, false, false},
+        };
+        const auto selected = select_captured_attachments(kKlose, holstered, {});
+        CHECK(selected.size() == 2u);
+        CHECK(selected[0] == (WeaponAttachment{kSupp, kSlotMuzzle}));
+        CHECK(selected[1] == (WeaponAttachment{kOptic, kSlotOptic}));
+    }
+
+    // 4. LoadoutPresetStore JSON round-trip with primary_weapon_attachments + backward compatibility.
+    {
+        LoadoutPreset p{};
+        p.name = "Stealth Kit";
+        p.primary_weapon_hash = kKlose;
+        p.primary_weapon_attachments = {
+            {kSupp, kSlotMuzzle},
+            {kOptic, kSlotOptic},
+            {kKlose, kSlotMag}, // self hash stripped on sanitize
+        };
+        LoadoutPresetStore store;
+        store.upsert(p);
+        const std::string json = store.serialize_json();
+        CHECK(json.find("\"primary_weapon_attachments\"") != std::string::npos);
+
+        LoadoutPresetStore reloaded;
+        CHECK(reloaded.parse_json(json));
+        CHECK(reloaded.size() == 1u);
+        const auto& got = reloaded.presets()[0];
+        CHECK(got.primary_weapon_hash == kKlose);
+        CHECK(got.primary_weapon_attachments.size() == 2u);
+        CHECK(got.primary_weapon_attachments[0] == (WeaponAttachment{kSupp, kSlotMuzzle}));
+        CHECK(got.primary_weapon_attachments[1] == (WeaponAttachment{kOptic, kSlotOptic}));
+
+        // Legacy JSON without primary_weapon_attachments still parses cleanly.
+        const std::string legacy_json =
+            "{\"version\": 1, \"loadouts\": [{\"name\": \"Legacy\", \"primary_weapon_hash\": 1484109276}]}";
+        LoadoutPresetStore legacy_store;
+        CHECK(legacy_store.parse_json(legacy_json));
+        CHECK(legacy_store.size() == 1u);
+        CHECK(legacy_store.presets()[0].primary_weapon_hash == kKlose);
+        CHECK(legacy_store.presets()[0].primary_weapon_attachments.empty());
+
+        // Attachments with primary_weapon_hash == 0 are cleared on sanitize.
+        LoadoutPreset no_weap{};
+        no_weap.name = "Empty Gun";
+        no_weap.primary_weapon_hash = 0u;
+        no_weap.primary_weapon_attachments = {{kSupp, kSlotMuzzle}};
+        CHECK(sanitize_loadout_preset(no_weap).primary_weapon_attachments.empty());
+    }
+}
+
 void test_saved_locations() {
     using namespace vise_menu;
 
@@ -6987,6 +7097,7 @@ int main() {
     test_ped_lock_key_packing();
     test_first_person_controller();
     test_loadout_presets();
+    test_weapon_loadout_attachments();
     test_saved_locations();
     test_object_ped_catalog();
     test_wardrobe_and_ped_catalog_data();

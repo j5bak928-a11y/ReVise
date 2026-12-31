@@ -61,6 +61,17 @@ constexpr uintptr_t kRvaInventoryCbCopy      = 0x008D04C0u;
 constexpr uintptr_t kRvaInventoryCbDestroy   = 0x00004380u;
 constexpr uintptr_t kRvaWeaponTxSubmit       = 0x02EE4C60u;
 constexpr uintptr_t kRvaWeaponInvalidTx      = 0x0AB3CD80u;
+constexpr uintptr_t kRvaCreateInvItem        = 0x00D302C0u;
+constexpr uintptr_t kRvaEnqueueAddItem       = 0x02ED7000u;
+
+constexpr uint8_t kCreateInvItemPrologue[16] = {
+    0x48u, 0x83u, 0xECu, 0x38u, 0x89u, 0xD0u, 0x48u, 0x89u,
+    0xCAu, 0x48u, 0x8Bu, 0x49u, 0x10u, 0x44u, 0x89u, 0x4Cu,
+};
+constexpr uint8_t kEnqueueAddItemPrologue[16] = {
+    0x41u, 0x57u, 0x41u, 0x56u, 0x56u, 0x57u, 0x55u, 0x53u,
+    0x48u, 0x83u, 0xECu, 0x58u, 0x49u, 0x8Bu, 0x00u, 0x44u,
+};
 constexpr uintptr_t kRvaVehicleCreateSubmit  = 0x04ABE250u;
 constexpr uintptr_t kRvaVehiclePoolPtr       = 0x0ABBE8C8u;
 constexpr uintptr_t kRvaPedPoolPtr           = 0x0ABB6918u;
@@ -960,6 +971,53 @@ bool seh_submit_weapon_acquire(uintptr_t base,
             reinterpret_cast<void (VISE_GAME_CALL *)(void*, uint32_t*, WeaponAcquireRequest*, void*)>(
                 base + kRvaWeaponTxSubmit);
         submit(reinterpret_cast<void*>(inv + 0x190u), &tx, &req, empty_callback);
+        return tx != invalid_tx;
+#if defined(VISE_OS_WINDOWS)
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+#elif !defined(VISE_OS_WINDOWS)
+    }, []() noexcept { return false; });
+#endif
+}
+
+bool seh_submit_inventory_child_item(uintptr_t base,
+                                     vise::NativeHandle ped,
+                                     const uint64_t parent_guid[2],
+                                     uint32_t item_hash,
+                                     uint32_t slot_hash,
+                                     uint32_t reason,
+                                     uint32_t invalid_tx) noexcept {
+    alignas(16) vise::NativeHandle ped_copy = ped;
+    alignas(16) uint64_t aligned_parent[2]{parent_guid[0], parent_guid[1]};
+    uint32_t tx = invalid_tx;
+#if defined(VISE_OS_WINDOWS)
+    __try {
+#elif !defined(VISE_OS_WINDOWS)
+    return platform::guarded<bool>([&]() noexcept -> bool {
+#endif
+        const auto resolve_ped =
+            reinterpret_cast<void* (VISE_GAME_CALL *)(const vise::NativeHandle*)>(base + kRvaPedResolve);
+        const auto get_inv = reinterpret_cast<void* (VISE_GAME_CALL *)(uint32_t)>(base + kRvaInventoryById);
+        const uintptr_t entity = reinterpret_cast<uintptr_t>(resolve_ped(&ped_copy));
+        uint32_t entity_id = 0u;
+        if (entity == 0u || !safe_read(entity + 0x9Cu, entity_id)) {
+            return false;
+        }
+        void* const inv = get_inv(entity_id);
+        if (inv == nullptr) {
+            return false;
+        }
+        const auto create_item = reinterpret_cast<void* (VISE_GAME_CALL *)(void*, uint32_t, const void*, uint32_t)>(
+            base + kRvaCreateInvItem);
+        const auto enqueue_add = reinterpret_cast<void (VISE_GAME_CALL *)(void*, uint32_t*, void*, bool, uint32_t)>(
+            base + kRvaEnqueueAddItem);
+        void* const created =
+            create_item(inv, item_hash, aligned_parent, effective_attachment_slot(slot_hash));
+        if (created == nullptr) {
+            return false;
+        }
+        enqueue_add(inv, &tx, created, false, reason);
         return tx != invalid_tx;
 #if defined(VISE_OS_WINDOWS)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -2345,7 +2403,8 @@ void unlock_and_clear_hotwire(const natives::Invoker& inv,
         return;
     }
     inv.call<void>(natives::hash::SET_VEHICLE_DOORS_LOCKED, vehicle, static_cast<int32_t>(1));
-    inv.call<void>(natives::hash::SET_VEHICLE_HOTWIRE_A, vehicle, false);
+    inv.call<void>(natives::hash::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED, vehicle, false);
+    inv.call<void>(natives::hash::SET_VEHICLE_NEEDS_KEYS, vehicle, false);
     inv.call<void>(natives::hash::SET_VEHICLE_HOTWIRE_B, vehicle, false);
 }
 
@@ -2436,6 +2495,39 @@ void clear_vehicle_theft_and_alarm_state(const natives::Invoker& inv,
     inv.call<void>(natives::hash::SET_VEHICLE_ALARM_TIME, vehicle, static_cast<int32_t>(0));
 }
 
+VehicleRegistrationResult register_vehicle_as_owned(const natives::Invoker& inv,
+                                                    vise::NativeHandle vehicle) noexcept {
+    VehicleRegistrationResult res{};
+    if (!inv.ready() || !vehicle.valid()) {
+        return res;
+    }
+    if (!inv.call<bool>(natives::hash::DOES_ENTITY_EXIST, vehicle)) {
+        return res;
+    }
+    res.valid = true;
+
+    inv.call<void>(natives::hash::SET_ENTITY_AS_MISSION_ENTITY, vehicle, true, true);
+    res.trackers_removed = remove_vehicle_trackers(inv, vehicle, &res.active_tracker_hash);
+    clear_vehicle_theft_and_alarm_state(inv, vehicle);
+    unlock_and_clear_hotwire(inv, vehicle);
+
+    res.stored_id = inv.call<uint32_t>(natives::hash::ADD_VEHICLE_TO_STORED_VEHICLES, vehicle);
+    if (res.stored_id != 0u) {
+        res.detailed_before = inv.call<bool>(natives::hash::GET_STORED_VEHICLE_STATE_DETAILED,
+                                             res.stored_id);
+        res.detailed_ok = inv.call<bool>(natives::hash::SET_DETAILED_STORED_VEHICLE_STATE,
+                                         res.stored_id, true);
+    }
+
+    res.decor_existed = inv.call<bool>(natives::hash::DECOR_EXIST_ON,
+                                       vehicle, kGameRegisteredCarDecor);
+    res.decor_set = inv.call<bool>(natives::hash::DECOR_SET_BOOL,
+                                   vehicle, kGameRegisteredCarDecor, true);
+    res.decor_after = inv.call<bool>(natives::hash::DECOR_EXIST_ON,
+                                     vehicle, kGameRegisteredCarDecor);
+    return res;
+}
+
 // ---------------------------------------------------------------------------
 // Single-Weapon Acquisition
 // ---------------------------------------------------------------------------
@@ -2460,6 +2552,52 @@ bool submit_weapon_acquire(vise::NativeHandle ped,
         return false;
     }
     return seh_submit_weapon_acquire(base, ped, weapon_key, ammo_quantity, invalid_tx);
+}
+
+bool inventory_child_add_ready() noexcept {
+    const uintptr_t base = game_image_base();
+    if (base == 0u) {
+        return false;
+    }
+    static std::atomic<uintptr_t> s_checked_base{0u};
+    static std::atomic<int> s_checked_ok{0};
+    if (s_checked_base.load(std::memory_order_acquire) == base) {
+        return s_checked_ok.load(std::memory_order_relaxed) > 0;
+    }
+    bool ok = is_exec_rva(kRvaPedResolve) &&
+              is_exec_rva(kRvaInventoryById) &&
+              is_exec_rva(kRvaCreateInvItem) &&
+              is_exec_rva(kRvaEnqueueAddItem);
+    if (ok) {
+        uint8_t create_bytes[16]{};
+        uint8_t enqueue_bytes[16]{};
+        ok = safe_read_bytes(base + kRvaCreateInvItem, create_bytes, sizeof(create_bytes)) &&
+             safe_read_bytes(base + kRvaEnqueueAddItem, enqueue_bytes, sizeof(enqueue_bytes)) &&
+             std::memcmp(create_bytes, kCreateInvItemPrologue, sizeof(kCreateInvItemPrologue)) == 0 &&
+             std::memcmp(enqueue_bytes, kEnqueueAddItemPrologue, sizeof(kEnqueueAddItemPrologue)) == 0;
+    }
+    s_checked_ok.store(ok ? 1 : -1, std::memory_order_relaxed);
+    s_checked_base.store(base, std::memory_order_release);
+    return ok;
+}
+
+bool submit_inventory_child_item(vise::NativeHandle ped,
+                                 const uint64_t parent_guid[2],
+                                 uint32_t item_hash,
+                                 uint32_t slot_hash,
+                                 uint32_t reason) noexcept {
+    const uintptr_t base = game_image_base();
+    if (base == 0u || !ped.valid() || parent_guid == nullptr ||
+        (parent_guid[0] == 0u && parent_guid[1] == 0u) ||
+        item_hash == 0u || !inventory_child_add_ready()) {
+        return false;
+    }
+    uint32_t invalid_tx = 0u;
+    if (!safe_read(base + kRvaWeaponInvalidTx, invalid_tx)) {
+        return false;
+    }
+    return seh_submit_inventory_child_item(
+        base, ped, parent_guid, item_hash, slot_hash, reason, invalid_tx);
 }
 
 // ---------------------------------------------------------------------------
@@ -5548,6 +5686,244 @@ int32_t set_wardrobe_guid_equipped(const natives::Invoker& inv,
                              aligned_guid,
                              equip_on,
                              reason);
+}
+
+bool resolve_ped_weapon_guid(const natives::Invoker& inv,
+                             vise::NativeHandle ped,
+                             int32_t inv_id,
+                             uint32_t weapon_key,
+                             bool is_active,
+                             uint64_t out_guid[2]) noexcept {
+    if (out_guid == nullptr) {
+        return false;
+    }
+    out_guid[0] = 0u;
+    out_guid[1] = 0u;
+    if (!inv.ready() || !ped.valid() || weapon_key == 0u) {
+        return false;
+    }
+
+    auto guid_non_zero = [](const uint64_t g[2]) noexcept -> bool {
+        return g[0] != 0u || g[1] != 0u;
+    };
+
+    const bool has_inv = (inv_id != -1 && inv_id != 0);
+
+    if (is_active) {
+        alignas(16) uint64_t active_guid[4]{};
+        if (inv.call<bool>(natives::hash::GET_CURRENT_PED_WEAPON_GUID, ped, active_guid) &&
+            guid_non_zero(active_guid)) {
+            bool mismatch = false;
+            if (has_inv) {
+                WardrobeInvRecord rec{};
+                if (inv_get_record(inv, inv_id, active_guid, rec) &&
+                    rec.item() != 0u && rec.item() != weapon_key) {
+                    mismatch = true;
+                }
+            }
+            if (!mismatch) {
+                out_guid[0] = active_guid[0];
+                out_guid[1] = active_guid[1];
+                return true;
+            }
+        }
+    }
+
+    if (has_inv) {
+        alignas(16) uint64_t item_guid[4]{};
+        if (inv.call<bool>(natives::hash::INVENTORY_GUID_FROM_ITEM,
+                           inv_id, uint64_t{0}, weapon_key, kWeaponSlotIdNone, item_guid) &&
+            guid_non_zero(item_guid)) {
+            out_guid[0] = item_guid[0];
+            out_guid[1] = item_guid[1];
+            return true;
+        }
+    }
+
+    if (has_inv) {
+        // Probe primary/secondary hands, holsters, longarm slots, and waistband.
+        static constexpr int32_t kAttachPoints[] = {0, 1, 2, 3, 9, 10, 13};
+        for (int32_t ap : kAttachPoints) {
+            alignas(16) uint64_t ap_guid[4]{};
+            if (!inv.call<bool>(natives::hash::GET_PED_WEAPON_GUID_AT_ATTACH_POINT,
+                                ped, ap_guid, ap, false) ||
+                !guid_non_zero(ap_guid)) {
+                continue;
+            }
+            WardrobeInvRecord rec{};
+            if (inv_get_record(inv, inv_id, ap_guid, rec) && rec.item() == weapon_key) {
+                out_guid[0] = ap_guid[0];
+                out_guid[1] = ap_guid[1];
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+bool find_inventory_child_guid(const natives::Invoker& inv,
+                               int32_t inv_id,
+                               const uint64_t parent_guid[2],
+                               uint32_t item_hash,
+                               uint64_t out_child_guid[2],
+                               bool* out_worn) noexcept {
+    if (out_child_guid != nullptr) {
+        out_child_guid[0] = 0u;
+        out_child_guid[1] = 0u;
+    }
+    if (out_worn != nullptr) {
+        *out_worn = false;
+    }
+    if (!inv.ready() || inv_id == -1 || inv_id == 0 || parent_guid == nullptr ||
+        (parent_guid[0] == 0u && parent_guid[1] == 0u) || item_hash == 0u) {
+        return false;
+    }
+
+    alignas(16) uint64_t aligned_parent[4]{parent_guid[0], parent_guid[1], 0u, 0u};
+    WardrobeInvRecord parent_rec{};
+    if (inv_get_record(inv, inv_id, aligned_parent, parent_rec)) {
+        const uint32_t child_count = std::min<uint32_t>(parent_rec.child_count(), 64u);
+        for (uint32_t i = 0u; i < child_count; ++i) {
+            WardrobeInvRecord child_rec{};
+            if (!inv_get_child(inv, inv_id, aligned_parent, static_cast<int32_t>(i), child_rec)) {
+                continue;
+            }
+            if (child_rec.item() == item_hash) {
+                if (out_child_guid != nullptr) {
+                    std::memcpy(out_child_guid, child_rec.b, 16u);
+                }
+                if (out_worn != nullptr) {
+                    *out_worn = child_rec.worn();
+                }
+                return true;
+            }
+        }
+    }
+
+    alignas(16) uint64_t fallback_guid[4]{};
+    if (inv.call<bool>(natives::hash::INVENTORY_GUID_FROM_ITEM,
+                       inv_id, aligned_parent, item_hash, kWeaponSlotIdNone, fallback_guid) &&
+        (fallback_guid[0] != 0u || fallback_guid[1] != 0u)) {
+        if (out_child_guid != nullptr) {
+            out_child_guid[0] = fallback_guid[0];
+            out_child_guid[1] = fallback_guid[1];
+        }
+        if (out_worn != nullptr) {
+            WardrobeInvRecord child_rec{};
+            if (inv_get_record(inv, inv_id, fallback_guid, child_rec)) {
+                *out_worn = child_rec.worn();
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool weapon_guid_accepts_component(const natives::Invoker& inv,
+                                   int32_t inv_id,
+                                   const uint64_t weapon_guid[2],
+                                   uint32_t component_hash) noexcept {
+    if (!inv.ready() || inv_id == -1 || inv_id == 0 || weapon_guid == nullptr ||
+        (weapon_guid[0] == 0u && weapon_guid[1] == 0u) || component_hash == 0u) {
+        return false;
+    }
+    alignas(16) uint64_t aligned_guid[4]{weapon_guid[0], weapon_guid[1], 0u, 0u};
+    vise::NativeCall nc{};
+    nc.push_i32(inv_id);
+    nc.push_u64(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(aligned_guid)));
+    nc.push_u32(component_hash);
+    if (!inv.call_raw(natives::hash::CAN_WEAPON_GUID_ACCEPT_COMPONENT, nc)) {
+        // Native not exposed in this host/mock; do not falsely reject.
+        return true;
+    }
+    return nc.return_bool();
+}
+
+std::vector<WeaponAttachment> capture_ped_weapon_attachments(const natives::Invoker& inv,
+                                                             vise::NativeHandle ped,
+                                                             uint32_t weapon_key,
+                                                             bool is_active) noexcept {
+    if (!inv.ready() || !ped.valid() || weapon_key == 0u) {
+        return {};
+    }
+    try {
+        const int32_t inv_id =
+            inv.call<int32_t>(natives::hash::INVENTORY_GET_INVENTORY_ID_FROM_PED, ped);
+        const bool has_inv = (inv_id != -1 && inv_id != 0);
+
+        alignas(16) uint64_t weapon_guid[4]{};
+        const bool has_guid =
+            resolve_ped_weapon_guid(inv, ped, inv_id, weapon_key, is_active, weapon_guid);
+
+        std::vector<ObservedInventoryChild> inv_children;
+        if (has_inv && has_guid) {
+            WardrobeInvRecord weapon_rec{};
+            if (inv_get_record(inv, inv_id, weapon_guid, weapon_rec)) {
+                const uint32_t child_count = std::min<uint32_t>(weapon_rec.child_count(), 64u);
+                inv_children.reserve(child_count);
+                for (uint32_t i = 0u; i < child_count; ++i) {
+                    WardrobeInvRecord child_rec{};
+                    if (!inv_get_child(inv, inv_id, weapon_guid, static_cast<int32_t>(i), child_rec)) {
+                        continue;
+                    }
+                    const uint32_t item = child_rec.item();
+                    if (item == 0u || item == weapon_key) {
+                        continue;
+                    }
+                    const bool is_ammo = inv.call<bool>(natives::hash::IS_AMMO_VALID, item);
+                    inv_children.push_back(ObservedInventoryChild{
+                        item,
+                        child_rec.slot(),
+                        child_rec.worn(),
+                        is_ammo,
+                    });
+                }
+            }
+        }
+
+        // Also inspect the live CWeaponObject when present so we corroborate mounted mods
+        // and catch attachments on peds without CInventory child records.
+        vise::NativeHandle weapon_obj{};
+        if (has_inv && has_guid) {
+            weapon_obj = inv.call<vise::NativeHandle>(
+                natives::hash::WEAPON_GET_OBJECT_FROM_INV_ITEM, inv_id, weapon_guid);
+        }
+        if (!weapon_obj.valid() && is_active) {
+            weapon_obj = inv.call<vise::NativeHandle>(
+                natives::hash::GET_WEAPON_OBJECT_FROM_PED, ped);
+        }
+
+        std::vector<uint32_t> object_mounted_mods;
+        if (weapon_obj.valid()) {
+            std::vector<uint32_t> candidates;
+            for (const auto& child : inv_children) {
+                if (!child.is_ammo && child.item_hash != 0u) {
+                    candidates.push_back(child.item_hash);
+                }
+            }
+            alignas(16) uint64_t mod_arr_buf[8]{};
+            if (inv.call<bool>(natives::hash::GET_MODIFICATIONS_OF_WEAPON_ITEM, weapon_key, mod_arr_buf)) {
+                std::vector<uint32_t> catalog_mods;
+                if (read_managed_slot_hashes(static_cast<uintptr_t>(mod_arr_buf[0]), catalog_mods)) {
+                    for (uint32_t m : catalog_mods) {
+                        if (m != 0u && std::find(candidates.begin(), candidates.end(), m) == candidates.end()) {
+                            candidates.push_back(m);
+                        }
+                    }
+                }
+            }
+            for (uint32_t mod_hash : candidates) {
+                if (inv.call<bool>(natives::hash::IS_WEAPON_MOD_ON_WEAPON_OBJECT, weapon_obj, mod_hash)) {
+                    object_mounted_mods.push_back(mod_hash);
+                }
+            }
+        }
+
+        return select_captured_attachments(weapon_key, inv_children, object_mounted_mods);
+    } catch (...) {
+        return {};
+    }
 }
 
 bool strip_wardrobe_inventory_slot(const natives::Invoker& inv,

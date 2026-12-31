@@ -257,6 +257,29 @@ public static class Tests
                 File.ReadAllText(fakeExe) == "new-exe-v028" &&
                 !File.Exists(fakeNew) &&
                 !File.Exists(fakeExe + ".old"));
+
+            // 11. RC / pre-release parsing and semver comparison
+            Check("IsVersionNewer handles RC and stable versions cleanly",
+                AppCore.IsVersionNewer("0.2.8-rc1", "0.2.7") &&
+                AppCore.IsVersionNewer("0.2.8-rc2", "0.2.8-rc1") &&
+                AppCore.IsVersionNewer("0.2.8-rc10", "0.2.8-rc2") &&
+                AppCore.IsVersionNewer("0.2.8", "0.2.8-rc2") &&
+                !AppCore.IsVersionNewer("0.2.7-rc3", "0.2.7") &&
+                !AppCore.IsVersionNewer("0.2.8-rc1", "0.2.8-rc1"));
+
+            string listJson = "[" +
+                "{\"tag_name\":\"v0.2.9-rc1\",\"draft\":true,\"prerelease\":true,\"name\":\"Draft RC\"}," +
+                "{\"tag_name\":\"v0.2.7\",\"draft\":false,\"prerelease\":false,\"name\":\"Stable\"}," +
+                "{\"tag_name\":\"v0.2.8-rc1\",\"draft\":false,\"prerelease\":true,\"name\":\"ReVISE 0.2.8 RC1\",\"body\":\"test rc1\",\"assets\":[{\"name\":\"ReVISE-0.2.8-rc1.zip\",\"size\":12345}]}," +
+                "{\"tag_name\":\"v0.2.8-rc2\",\"draft\":false,\"prerelease\":true,\"name\":\"ReVISE 0.2.8 RC2\",\"body\":\"test rc2\",\"assets\":[{\"name\":\"ReVISE-0.2.8-rc2.zip\",\"size\":67890}]}" +
+                "]";
+            ReleaseInfo rcRel = AppCore.ParseLatestPrereleaseFromListJson(listJson);
+            Check("ParseLatestPrereleaseFromListJson skips drafts/stable and picks newest RC",
+                rcRel != null &&
+                rcRel.Tag == "v0.2.8-rc2" &&
+                rcRel.Version == "0.2.8-rc2" &&
+                rcRel.IsPrerelease &&
+                rcRel.AssetSizeBytes == 67890);
         }
         finally
         {

@@ -3,6 +3,7 @@
 #include "natives.hpp"
 #include "vehicle_factory_read.hpp"
 #include "object_ped_catalog.hpp"
+#include "weapon_loadout_logic.hpp"
 
 #include <algorithm>
 #include <array>
@@ -211,6 +212,28 @@ int remove_vehicle_trackers(const natives::Invoker& inv,
 void clear_vehicle_theft_and_alarm_state(const natives::Invoker& inv,
                                          vise::NativeHandle vehicle) noexcept;
 
+// Decorator key set by the game on registered personal vehicles (binary-verified 1.0.2.1).
+inline constexpr uint32_t kGameRegisteredCarDecor = 0x05C88851u;
+
+struct VehicleRegistrationResult {
+    bool valid = false;
+    int trackers_removed = 0;
+    uint32_t active_tracker_hash = 0u;
+    uint32_t stored_id = 0u;
+    bool detailed_before = false;
+    bool detailed_ok = false;
+    bool decor_existed = false;
+    bool decor_set = false;
+    bool decor_after = false;
+};
+
+// Registers a vehicle as owned at the game level: marks mission entity, strips trackers,
+// clears theft/wanted/alarm flags, unlocks doors & clears real hotwire/needs-keys flags,
+// inserts into the 1.0.2.1 stored-vehicle table with detailed persistence enabled, and
+// sets the personal-vehicle decorator (0x05C88851).
+[[nodiscard]] VehicleRegistrationResult register_vehicle_as_owned(const natives::Invoker& inv,
+                                                                  vise::NativeHandle vehicle) noexcept;
+
 // ---------------------------------------------------------------------------
 // Single-Weapon Inventory Acquisition (GTA VI 1.0.2.1 inventory transaction)
 // ---------------------------------------------------------------------------
@@ -218,6 +241,39 @@ void clear_vehicle_theft_and_alarm_state(const natives::Invoker& inv,
 [[nodiscard]] bool submit_weapon_acquire(vise::NativeHandle ped,
                                          uint32_t weapon_key,
                                          uint32_t ammo_quantity) noexcept;
+
+// Binary-verified 1.0.2.1 CreateInvItem (0x00D302C0) + EnqueueAddItem (0x02ED7000)
+// child-item pipeline (prologue-verified & SEH-guarded) used to attach weapon
+// component items under a target ped's 16-byte weapon inventory GUID.
+[[nodiscard]] bool inventory_child_add_ready() noexcept;
+[[nodiscard]] bool submit_inventory_child_item(vise::NativeHandle ped,
+                                               const uint64_t parent_guid[2],
+                                               uint32_t item_hash,
+                                               uint32_t slot_hash = 0u,
+                                               uint32_t reason = kWeaponAttachmentAddReason) noexcept;
+
+// Weapon inventory GUID & attachment capture/lookup helpers (1.0.2.1).
+[[nodiscard]] bool resolve_ped_weapon_guid(const natives::Invoker& inv,
+                                           vise::NativeHandle ped,
+                                           int32_t inv_id,
+                                           uint32_t weapon_key,
+                                           bool is_active,
+                                           uint64_t out_guid[2]) noexcept;
+[[nodiscard]] std::vector<WeaponAttachment> capture_ped_weapon_attachments(
+    const natives::Invoker& inv,
+    vise::NativeHandle ped,
+    uint32_t weapon_key,
+    bool is_active) noexcept;
+[[nodiscard]] bool find_inventory_child_guid(const natives::Invoker& inv,
+                                             int32_t inv_id,
+                                             const uint64_t parent_guid[2],
+                                             uint32_t item_hash,
+                                             uint64_t out_child_guid[2],
+                                             bool* out_worn = nullptr) noexcept;
+[[nodiscard]] bool weapon_guid_accepts_component(const natives::Invoker& inv,
+                                                 int32_t inv_id,
+                                                 const uint64_t weapon_guid[2],
+                                                 uint32_t component_hash) noexcept;
 
 // ---------------------------------------------------------------------------
 // Entity Visibility (SET_ENTITY_ALPHA + visibility component safe wrapper)
