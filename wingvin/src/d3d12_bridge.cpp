@@ -534,6 +534,74 @@ bool read_dll_name(HANDLE file, uint32_t name_rva, const std::vector<IMAGE_SECTI
     return true;
 }
 
+bool match_ascii_ci(const uint8_t* data, std::size_t len, const char* pat, std::size_t pat_len) noexcept
+{
+    if (len < pat_len) return false;
+    for (std::size_t i = 0u; i + pat_len <= len; ++i) {
+        std::size_t j = 0u;
+        while (j < pat_len) {
+            unsigned char c = data[i + j];
+            if (c >= 'A' && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+            if (c != static_cast<unsigned char>(pat[j])) break;
+            ++j;
+        }
+        if (j == pat_len) return true;
+    }
+    return false;
+}
+
+bool match_utf16_ci(const uint8_t* data, std::size_t len, const char* pat, std::size_t pat_len) noexcept
+{
+    const std::size_t byte_len = pat_len * 2u;
+    if (len < byte_len) return false;
+    for (std::size_t i = 0u; i + byte_len <= len; ++i) {
+        std::size_t j = 0u;
+        while (j < pat_len) {
+            unsigned char lo = data[i + j * 2u];
+            unsigned char hi = data[i + j * 2u + 1u];
+            if (hi != 0u) break;
+            if (lo >= 'A' && lo <= 'Z') lo = static_cast<unsigned char>(lo - 'A' + 'a');
+            if (lo != static_cast<unsigned char>(pat[j])) break;
+            ++j;
+        }
+        if (j == pat_len) return true;
+    }
+    return false;
+}
+
+// Scans a mod binary (capped at 64 MiB) for embedded ASCII or UTF-16LE references
+// to `d3d12.dll` or `D3D12CreateDevice`, catching mods that call LoadLibrary/GetProcAddress.
+bool scan_dynamic_d3d12_strings(HANDLE file, uint64_t file_size) noexcept
+{
+    constexpr uint64_t kMaxScanBytes = 64ull * 1024ull * 1024ull;
+    constexpr std::size_t kChunkBytes = 256u * 1024u;
+    constexpr std::size_t kOverlap = 64u;
+    const uint64_t limit = (std::min)(file_size, kMaxScanBytes);
+    LARGE_INTEGER zero{};
+    if (!SetFilePointerEx(file, zero, nullptr, FILE_BEGIN))
+        return false;
+    std::vector<uint8_t> buf(kChunkBytes + kOverlap, 0u);
+    std::size_t carry = 0u;
+    uint64_t done = 0u;
+    while (done < limit) {
+        const DWORD want = static_cast<DWORD>((std::min<uint64_t>)(kChunkBytes, limit - done));
+        DWORD got = 0u;
+        if (!ReadFile(file, buf.data() + carry, want, &got, nullptr) || got == 0u)
+            break;
+        const std::size_t total = carry + got;
+        if (match_ascii_ci(buf.data(), total, "d3d12createdevice", 17u) ||
+            match_utf16_ci(buf.data(), total, "d3d12createdevice", 17u) ||
+            match_ascii_ci(buf.data(), total, "d3d12.dll", 9u) ||
+            match_utf16_ci(buf.data(), total, "d3d12.dll", 9u)) {
+            return true;
+        }
+        carry = (std::min)(total, kOverlap);
+        std::memmove(buf.data(), buf.data() + total - carry, carry);
+        done += got;
+    }
+    return false;
+}
+
 } // namespace
 
 extern "C" int wingvin_d3d12_mod_imports_d3d12(const wchar_t* path)
@@ -620,6 +688,9 @@ extern "C" int wingvin_d3d12_mod_imports_d3d12(const wchar_t* path)
                     }
                 }
             }
+        }
+        if (!found) {
+            found = scan_dynamic_d3d12_strings(file, file_size);
         }
     }
     CloseHandle(file);

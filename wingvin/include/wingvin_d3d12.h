@@ -23,8 +23,9 @@ void wingvin_d3d12_set_require_mod_import(int require_mod_import);
 // Sets whether to prefer hardware adapter over WARP (default 0 = WARP).
 void wingvin_d3d12_set_prefer_hardware(int prefer_hardware);
 
-// Returns 1 if the PE file at `path` imports d3d12.dll or d3d12core.dll (regular or delay-load).
-// Never loads the DLL; reads PE headers from disk only.
+// Returns 1 if the PE file at `path` imports d3d12.dll / d3d12core.dll (regular or delay-load)
+// OR embeds dynamic LoadLibrary/GetProcAddress strings for d3d12.dll / D3D12CreateDevice
+// (ASCII or UTF-16LE). Never loads the DLL; reads from disk only.
 int wingvin_d3d12_mod_imports_d3d12(const wchar_t* path);
 
 // Checks `path` for a Direct3D 12 import and enables the bridge automatically if found.
