@@ -822,8 +822,20 @@ void test_load() {
 
     // Publish, then publish less: the stale file goes.
     const auto out = root / "mods" / ".vise_cache" / "tables";
+    std::vector<tmg::BuiltEntry> streamed;
+    std::vector<tmg::BuiltEntry> opened;
+    for (const tmg::BuiltEntry& b : built) {
+        (b.by_path() ? opened : streamed).push_back(b);
+    }
     std::string error;
-    check(tmg::publish(out, built, error), "publish writes the entries");
+    const auto paths = root / "mods" / ".vise_cache" / "table-paths";
+    check(tmg::publish(paths, opened, error) && opened.size() == 1u &&
+              read_file(paths / "platform" / "data" / "vehiclehandling.zmt") == opened[0].bytes,
+          "a table opened by path is written under its path");
+    check(tmg::publish(paths, {}, error) &&
+              !std::filesystem::exists(paths / "platform" / "data" / "vehiclehandling.zmt"),
+          "publishing nothing removes it");
+    check(tmg::publish(out, streamed, error), "publish writes the entries");
     check(read_file(out / sheet_out->file_name()) == sheet_out->bytes, "published bytes");
     write_text(out / "keep.txt", "not ours");
     check(tmg::publish(out, {*sheet_out}, error), "publish again");
@@ -873,12 +885,13 @@ void test_load() {
 void test_served_over_named_copy() {
     static_assert(vise_vfs::stem_hash64("vehiclecontent") == 0xfbdbcf412c1e487full);
     static_assert(vise_vfs::stem_hash64("lights_and_vehicleinfo") == 0x6c515f365f7bdf08ull);
+    static_assert(vise_vfs::stem_hash64("data/vehiclehandling") == 0xffa84d3f6db63be3ull);
     const auto root = make_root("served");
     const auto loose = root / "mods" / "stream";
     const auto cache = root / "mods" / ".vise_cache" / "tables";
     const auto pkg = root / "packages" / "aaa" / "stream";
     std::filesystem::create_directories(loose);
-    write_text(cache / "0xfbdbcf412c1e487f.zmt", "MERGED");
+    write_text(cache / "vehiclecontent.zmt", "MERGED");
     write_text(pkg / "vehiclecontent.zmt", "WHOLE COPY");
     write_text(pkg / "other.zmt", "OTHER");
     const auto kept = [base = std::filesystem::weakly_canonical(root)](const vise_vfs::StreamIndex& index) {
@@ -892,7 +905,7 @@ void test_served_over_named_copy() {
     vise_vfs::StreamIndex index;
     const auto st = index.scan(loose, 65536u, {cache, pkg});
     check(st.skipped_stem_collisions == 1u &&
-              kept(index) == std::vector<std::string>{"mods/.vise_cache/tables/0xfbdbcf412c1e487f.zmt",
+              kept(index) == std::vector<std::string>{"mods/.vise_cache/tables/vehiclecontent.zmt",
                                                       "packages/aaa/stream/other.zmt"},
           "the merged table wins over a package's copy by name");
     write_text(loose / "vehiclecontent.zmt", "LOOSE");
