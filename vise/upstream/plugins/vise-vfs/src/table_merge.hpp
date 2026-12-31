@@ -1372,17 +1372,28 @@ struct TableInfo {
     std::uint64_t entry;        // entry number
     bool typed;                 // the builder's type 11 (a .zmt streaming entry)
     bool resource;              // RSC8 resource (the builder gives it a virtual size)
+    // How the title finds the entry, so how the merged one is served. Empty: by its
+    // number (`0x<entry>.zmt` in the stream root). A plain name (`<name>.zmt`): a
+    // streaming entry registered under its name when its archive mounts; the number
+    // reaches no slot of these .zmt entries, so it is served under the name (the entry
+    // is mm3 of the name). A path with a mount (`platform/data/<name>.zmt`): a file the
+    // title opens by path, served through Layer 1 (the entry is mm3 of the path in the
+    // archive, without the extension).
+    std::string_view served;
 };
 
 inline constexpr std::array<TableInfo, 8> kTables{{
-    {Kind::Register, "register", "packs.rpf", 0x323df7ea46ec4c21ull, 0x6c515f365f7bdf08ull, true, true},
-    {Kind::Vehicles, "vehicles", "packs.rpf", 0x323df7ea46ec4c21ull, 0xfbdbcf412c1e487full, true, false},
-    {Kind::Models, "models", "levels.rpf", 0x3a60648d1eaddf1eull, 0x92769c3150ab96c9ull, true, false},
-    {Kind::Walk, "walk", "navmeshes.rpf", 0xf657f29853e656afull, 0x9cb6b7b081fcd2d2ull, true, true},
-    {Kind::Tints, "tints", "common.rpf", 0u, 0x247939e0c7e03c72ull, false, false},
-    {Kind::Rig, "rig", "anim.rpf", 0u, 0x27b40c11f3f04259ull, true, false},
-    {Kind::Rims, "rims", "levels.rpf", 0xa82304007614c489ull, 0xa95e3468b8ac9fcaull, true, false},
-    {Kind::Handling, "handling", "data.rpf", 0u, 0xffa84d3f6db63be3ull, true, false},
+    {Kind::Register, "register", "packs.rpf", 0x323df7ea46ec4c21ull, 0x6c515f365f7bdf08ull, true, true,
+     "lights_and_vehicleinfo.zmt"},
+    {Kind::Vehicles, "vehicles", "packs.rpf", 0x323df7ea46ec4c21ull, 0xfbdbcf412c1e487full, true, false,
+     "vehiclecontent.zmt"},
+    {Kind::Models, "models", "levels.rpf", 0x3a60648d1eaddf1eull, 0x92769c3150ab96c9ull, true, false, ""},
+    {Kind::Walk, "walk", "navmeshes.rpf", 0xf657f29853e656afull, 0x9cb6b7b081fcd2d2ull, true, true, ""},
+    {Kind::Tints, "tints", "common.rpf", 0u, 0x247939e0c7e03c72ull, false, false, ""},
+    {Kind::Rig, "rig", "anim.rpf", 0u, 0x27b40c11f3f04259ull, true, false, ""},
+    {Kind::Rims, "rims", "levels.rpf", 0xa82304007614c489ull, 0xa95e3468b8ac9fcaull, true, false, ""},
+    {Kind::Handling, "handling", "data.rpf", 0u, 0xffa84d3f6db63be3ull, true, false,
+     "platform/data/vehiclehandling.zmt"},
 }};
 
 [[nodiscard]] inline const TableInfo* find_table(std::string_view name) noexcept {
@@ -1768,10 +1779,15 @@ struct BuiltEntry {
     std::uint64_t entry = 0u;
     std::string ext;
     Bytes bytes;
+    std::string served;  // the table's TableInfo::served; empty: by its number
 
+    // Where it goes, relative to its cache folder (`/` separated).
     [[nodiscard]] std::string file_name() const {
-        return "0x" + detail::hex64(entry) + "." + ext;
+        return served.empty() ? "0x" + detail::hex64(entry) + "." + ext : served;
     }
+
+    // Served through Layer 1 (a path with a mount), not as a stream file.
+    [[nodiscard]] bool by_path() const { return served.find('/') != std::string::npos; }
 };
 
 struct LoadReport {
@@ -2232,6 +2248,9 @@ inline std::string StockRef::describe() const {
             b.entry = entry;
             b.ext = t.ext;
             b.bytes = join_loose(loose, cur);
+            if (info != nullptr) {
+                b.served = std::string(info->served);
+            }
             report.built.push_back(label + ": served from " + join_packages(from) + " (" +
                                    std::to_string(b.bytes.size()) + " bytes)");
             built.push_back(std::move(b));
@@ -2245,9 +2264,9 @@ inline std::string StockRef::describe() const {
     return built;
 }
 
-// Writes `built` to `out_dir` as `0x<16 hex>.<ext>` (through a sibling `.tmp`, then a
-// rename) and removes every other `0x<16 hex>.<ext>` file there, so a Rescan that serves
-// less leaves nothing stale. Returns false with `error` set when the folder is unusable,
+// Writes `built` to `out_dir` under their file_name() (through a sibling `.tmp`, then a
+// rename) and removes every other `0x<16 hex>.<ext>` file there and every table's served
+// name or path not written, so a Rescan that serves less leaves nothing stale. Returns false with `error` set when the folder is unusable,
 // a stale file stays (the whole folder is served) or an entry is not written in full.
 [[nodiscard]] inline bool publish(const std::filesystem::path& out_dir, const std::vector<BuiltEntry>& built,
                                   std::string& error) {
@@ -2262,6 +2281,17 @@ inline std::string StockRef::describe() const {
     for (const BuiltEntry& b : built) {
         keep.insert(b.file_name());
     }
+    // A folder between `out_dir` and `file` that is a link: nothing is written or removed
+    // through it.
+    const auto linked_parent = [&out_dir](const std::filesystem::path& file) -> std::optional<std::filesystem::path> {
+        for (std::filesystem::path p = file.parent_path(); p != out_dir && !p.empty() && p != p.parent_path();
+             p = p.parent_path()) {
+            if (vise::mod_package::is_link_or_reparse_point(p)) {
+                return p;
+            }
+        }
+        return std::nullopt;
+    };
     if (std::filesystem::is_directory(out_dir, ec)) {
         std::filesystem::directory_iterator items(out_dir, ec);
         if (ec) {
@@ -2282,6 +2312,26 @@ inline std::string StockRef::describe() const {
                 }
             }
         }
+        // The tables served under a name or a path.
+        for (const TableInfo& t : kTables) {
+            const std::string name(t.served);
+            if (name.empty() || keep.count(name) != 0u) {
+                continue;
+            }
+            const std::filesystem::path stale = out_dir / utf8_path(name);
+            if (const auto link = linked_parent(stale)) {
+                error = path_utf8(*link) + " is a link";
+                return false;
+            }
+            std::error_code rm;
+            if (std::filesystem::is_regular_file(std::filesystem::symlink_status(stale, rm))) {
+                std::filesystem::remove(stale, rm);
+                if (rm) {
+                    error = "cannot remove the stale " + path_utf8(stale);
+                    return false;
+                }
+            }
+        }
     }
     if (built.empty()) {
         return true;
@@ -2294,6 +2344,17 @@ inline std::string StockRef::describe() const {
     }
     for (const BuiltEntry& b : built) {
         const std::filesystem::path final_path = out_dir / utf8_path(b.file_name());
+        if (final_path.parent_path() != out_dir) {
+            if (const auto link = linked_parent(final_path)) {
+                error = path_utf8(*link) + " is a link";
+                return false;
+            }
+            std::filesystem::create_directories(final_path.parent_path(), ec);
+            if (ec) {
+                error = "cannot create " + path_utf8(final_path.parent_path());
+                return false;
+            }
+        }
         Bytes existing;
         std::string why;
         if (read_plain(final_path, kMaxFileBytes, existing, why) && existing == b.bytes) {

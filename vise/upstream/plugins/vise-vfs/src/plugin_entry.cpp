@@ -271,6 +271,9 @@ struct VfsRuntime {
     // Merged shared tables (packages/<id>/tables/), written to mods/.vise_cache/tables/
     // and served as the first package stream root. Title thread only.
     bool tables_served = false;
+    // Merged tables the title opens by path, in mods/.vise_cache/table-paths/ and served as
+    // the first package overrides root. Title thread only.
+    bool table_paths_served = false;
     // The stock entries the merge read from the game folder, kept across Rescans.
     bool stock_source_logged = false;
     std::map<std::string, std::pair<std::vector<std::uint8_t>, std::string>> stock_entries;
@@ -927,6 +930,23 @@ bool has_title_exe(const std::filesystem::path& dir) {
 // read from the title's own archives, and writes them to mods/.vise_cache/tables/.
 // Returns the package stream roots with that folder first when it serves anything, so
 // a merged table wins over a package's whole copy and loses to a loose mods/stream/ file.
+// Where the merged tables the title opens by path go (a Layer 1 root: <mount>/<path>).
+std::filesystem::path table_paths_dir(const VfsRuntime& rt) {
+    return rt.mods_dir / ".vise_cache" / "table-paths";
+}
+
+// The package overrides roots, the merged tables' Layer 1 root first when it serves any.
+std::vector<std::filesystem::path> table_override_roots(
+    const VfsRuntime& rt,
+    const std::vector<std::filesystem::path>& roots) {
+    std::vector<std::filesystem::path> out;
+    if (rt.table_paths_served) {
+        out.push_back(table_paths_dir(rt));
+    }
+    out.insert(out.end(), roots.begin(), roots.end());
+    return out;
+}
+
 std::vector<std::filesystem::path> merge_tables(VfsRuntime& rt, const PackageVfsRoots& roots, const char* label) {
     namespace tmg = vise_vfs::table_merge;
     std::vector<std::filesystem::path> stream = roots.stream;
@@ -983,19 +1003,31 @@ std::vector<std::filesystem::path> merge_tables(VfsRuntime& rt, const PackageVfs
             built.clear();
         }
     }
+    // Tables the title opens by path go to a Layer 1 root, the others to a stream root.
+    std::vector<tmg::BuiltEntry> by_path;
+    for (auto it = built.begin(); it != built.end();) {
+        if (it->by_path()) {
+            by_path.push_back(std::move(*it));
+            it = built.erase(it);
+        } else {
+            ++it;
+        }
+    }
     std::string error;
     bool published = false;
     try {
-        published = tmg::publish(out_dir, built, error);
+        published = tmg::publish(out_dir, built, error) && tmg::publish(table_paths_dir(rt), by_path, error);
     } catch (const std::exception& ex) {
         error = ex.what();
     }
     if (!published) {
         log_msg(rt.host, VISE_LOG_WARN, std::string("[vise-vfs] table merge (") + label +
-                                            "): cannot write mods/.vise_cache/tables (" + error +
+                                            "): cannot write mods/.vise_cache (" + error +
                                             "); no merged tables served");
         built.clear();
+        by_path.clear();
     }
+    rt.table_paths_served = !by_path.empty();
     const bool had = rt.tables_served;
     rt.tables_served = !built.empty();
     if (report.manifests > 0u || had) {
@@ -1830,7 +1862,8 @@ void VISE_CALL on_tick(void* user, double /*dt_seconds*/) {
         rt->pkg_stream_roots = merge_tables(*rt, pkg_roots, "hot-rescan");
         load_byte_ranges(*rt, pkg_roots, "hot-rescan");
         const auto st = rt->index.scan(
-            rt->mods_dir, rt->config.max_files, rt->config.allow_rpf_overrides, override_roots);
+            rt->mods_dir, rt->config.max_files, rt->config.allow_rpf_overrides,
+            table_override_roots(*rt, override_roots));
         format_scan_summary(*rt, st, "hot-rescan");
         scan_xml_patches(*rt, rt->pkg_patch_roots);
         rt->presets_menu_dirty.store(false, std::memory_order_release);
@@ -2049,7 +2082,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
         load_byte_ranges(*rt, pkg_roots, "initial scan");
 
         const auto scan_stats = rt->index.scan(
-            rt->mods_dir, rt->config.max_files, rt->config.allow_rpf_overrides, pkg_roots.overrides);
+            rt->mods_dir, rt->config.max_files, rt->config.allow_rpf_overrides,
+            table_override_roots(*rt, pkg_roots.overrides));
         format_scan_summary(*rt, scan_stats, "initial scan");
         scan_xml_patches(*rt, rt->pkg_patch_roots);
 
