@@ -2273,9 +2273,10 @@ void init_game_ui_runtime(uint64_t base, uint32_t image_size, const char* script
     }
 
     vise::core::sprite_budget_set_log([](uint32_t current, int over) noexcept {
-        char line[96];
-        std::snprintf(line, sizeof(line), "game ui: script sprites %u/400 (%s)", current,
-                      over ? "cap reached" : "approaching cap");
+        char line[160]{};
+        std::snprintf(line, sizeof(line), "game ui: script sprites %u/400 %s (script_hash=0x%08X)",
+                      current, over ? "at or over the game cap" : "(warn 360)",
+                      vise::core::sprite_budget_last_script());
         log_game_ui_message(nullptr, line);
     });
     g_game_ui = std::make_unique<vise::core::GameUiRuntime>();

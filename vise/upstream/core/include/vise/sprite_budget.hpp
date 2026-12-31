@@ -19,7 +19,9 @@ inline constexpr uint32_t kSpriteBudgetWarn = 360u;
 // over == 0: current is in [warn, cap). over != 0: current >= cap.
 using SpriteBudgetLog = void (*)(uint32_t current, int over) noexcept;
 
-void sprite_budget_note(uint64_t hash) noexcept;
+inline thread_local uint32_t sprite_budget_script_id = 0u;
+void sprite_budget_note(uint64_t hash, uint32_t script_id = sprite_budget_script_id) noexcept;
+uint32_t sprite_budget_last_script() noexcept;
 void sprite_budget_roll(uint32_t frame) noexcept;
 void sprite_budget_set_log(SpriteBudgetLog log) noexcept;
 void sprite_budget_reset_for_tests() noexcept;

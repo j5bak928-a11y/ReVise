@@ -729,10 +729,20 @@ local function game_frame(): number?
     return if ok and type(n) == "number" then n else nil
 end
 
+local function shared_budget_full(): boolean
+    local budget = gameui_call("sprite_budget")
+    if type(budget) ~= "table" or type(budget.current) ~= "number" then
+        return false
+    end
+    local warn = if type(budget.warn) == "number" then budget.warn else 360
+    local cap = if type(budget.cap) == "number" then budget.cap else 400
+    return budget.current >= math.min(warn, cap)
+end
+
 -- True once this frame has asked for as many sprites as the game will show.
 -- Long text stops here: laying out the rest would only use up the tick.
 function Draw.full(): boolean
-    return state.count >= GAME.max_per_frame
+    return state.count >= GAME.max_per_frame or (state.backend == "game" and shared_budget_full())
 end
 
 function Draw.begin_frame(dt: number?)
@@ -796,7 +806,10 @@ local function note_sprite_budget()
     local current = budget.current
     if type(current) == "number" and current >= warn and not state.budget_logged then
         local cap = if type(budget.cap) == "number" then budget.cap else 400
-        log(string.format("script sprites %d/%d (warn %d)", current, cap, warn))
+        local mod = vise and (vise :: any).mod
+        local owner = if type(mod) == "table" then mod.id else nil
+        log(string.format("script sprites %d/%d (warn %d) script=%s", current, cap, warn,
+            tostring(owner or "ui_kit")))
         state.budget_logged = true
     end
 end
@@ -815,6 +828,10 @@ local function flush_raster()
         return
     end
     if not native_ready() or vise.joaat == nil then
+        return
+    end
+    if state.count >= GAME.max_per_frame or shared_budget_full() then
+        state.dropped += 1
         return
     end
     state.count += 1
@@ -923,7 +940,7 @@ local function piece(key: string, hash: number, x: number, y: number, w: number,
     state.count += 1
     local backend = state.backend
     if backend == "game" then
-        if state.count > GAME.max_per_frame then
+        if state.count > GAME.max_per_frame or shared_budget_full() then
             state.dropped += 1
             return
         end

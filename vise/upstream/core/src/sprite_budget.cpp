@@ -9,6 +9,7 @@ namespace {
 struct State {
     std::atomic<uint32_t> frame{0u};
     std::atomic<uint32_t> current{0u};
+    std::atomic<uint32_t> last_script{0u};
     std::atomic<uint32_t> peak{0u};
     std::atomic<uint32_t> other{0u};
     std::atomic<uint32_t> seen{0u};
@@ -23,11 +24,18 @@ State& state() noexcept
 
 } // namespace
 
-void sprite_budget_note(uint64_t hash) noexcept
+uint32_t sprite_budget_last_script() noexcept
 {
-    if (hash == kScriptSpriteUvHash)
-        state().current.fetch_add(1u, std::memory_order_relaxed);
-    else if (hash == kDrawSpriteUvHash || hash == kDrawSpriteArxUvHash)
+    return state().last_script.load(std::memory_order_relaxed);
+}
+
+void sprite_budget_note(uint64_t hash, uint32_t script_id) noexcept
+{
+    if (hash == kScriptSpriteUvHash) {
+        const auto count = state().current.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        if (count == kSpriteBudgetWarn || count == kSpriteBudgetCap)
+            state().last_script.store(script_id, std::memory_order_relaxed);
+    } else if (hash == kDrawSpriteUvHash || hash == kDrawSpriteArxUvHash)
         state().other.fetch_add(1u, std::memory_order_relaxed);
 }
 
@@ -39,6 +47,7 @@ void sprite_budget_set_log(SpriteBudgetLog log) noexcept
 void sprite_budget_reset_for_tests() noexcept
 {
     auto& s = state();
+    s.last_script.store(0u, std::memory_order_relaxed);
     s.frame.store(0u, std::memory_order_relaxed);
     s.current.store(0u, std::memory_order_relaxed);
     s.peak.store(0u, std::memory_order_relaxed);
