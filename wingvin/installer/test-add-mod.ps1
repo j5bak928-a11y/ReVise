@@ -244,6 +244,36 @@ try {
              (Test-Path -LiteralPath "$root\mods\vise\windows\LeonidaExchange\Leonida-Recover.exe") -and
              ((Text "$root\mods\vise\windows\LeonidaExchange\leonida_exchange.luau") -eq '-- lx win64')
     Check 'Leonida Exchange win64 layout installs plugin, windows/LeonidaExchange and icon cleanly' ($lx2Ok -and $lx2Out -notmatch 'Not copied')
+    # Native .dll mods are wrapped as WingVIn mod packages with dll_mod_loader.dll when the shim is installed.
+    Put "$mods\vise\dll_mod_loader.dll" 'shim'
+    Copy-Item "$env:SystemRoot\System32\choice.exe" "$in\wrapped.dll"; Put "$in\wrapped.ini" 'x'; Put "$in\wrapped\data.txt" 'data'
+    $wrapOut = Add "$in\wrapped.dll"
+    Check 'a DLL mod becomes a WingVIn package with the shim' ($wrapOut -match 'wrapped\.dll  \(DLL mod for WingVIn\)' -and
+        (Text "$mods\wrapped\dll_mod_loader.dll") -eq 'shim' -and (Test-Path -LiteralPath "$mods\wrapped\wrapped.dll") -and
+        (Text "$mods\wrapped\wrapped.ini") -eq 'x' -and (Text "$mods\wrapped\wrapped\data.txt") -eq 'data' -and
+        (Text "$mods\wrapped\mod.toml") -match 'library = "dll_mod_loader\.dll"' -and
+        (Text "$mods\wrapped\dll_loader.txt") -match 'wrapped\.dll' -and
+        (Text "$mods\.pengvin\state.toml") -match '(?m)^wrapped = true$')
+    Put "$in\dllfolder\dllfolder.ini" 'cfg'; Put "$in\dllfolder\data\asset.txt" 'asset'; Put "$in\dllfolder\README.md" 'readme'
+    Put "$in\dllfolder\Install.bat" 'x'
+    Copy-Item "$env:SystemRoot\System32\choice.exe" "$in\dllfolder\dllfolder.dll"
+    $wrapFolderOut = Add "$in\dllfolder"
+    Check 'a DLL mod folder keeps data and skips README and installers' ($wrapFolderOut -match 'dllfolder  \(DLL mod for WingVIn\)' -and
+        (Test-Path -LiteralPath "$mods\dllfolder\dllfolder.dll") -and (Text "$mods\dllfolder\dllfolder.ini") -eq 'cfg' -and
+        (Text "$mods\dllfolder\data\asset.txt") -eq 'asset' -and (Text "$mods\dllfolder\mod.toml") -match 'library = "dll_mod_loader\.dll"' -and
+        -not (Test-Path -LiteralPath "$mods\dllfolder\README.md") -and -not (Test-Path -LiteralPath "$mods\dllfolder\Install.bat") -and
+        (Text "$mods\.pengvin\state.toml") -match '(?m)^dllfolder = true$')
+    # Old copies in early move into the package, and user settings stay.
+    Put "$data\early\old2.dll" 'old'; Put "$data\early\old2.ini" 'mine'
+    Copy-Item "$env:SystemRoot\System32\choice.exe" "$in\old2.dll"; Put "$in\old2.ini" 'new'
+    $old2Out = Add "$in\old2.dll"
+    Check 'an old early copy moves into the DLL package and keeps settings' ($old2Out -match 'moving old copy from early' -and
+        -not (Test-Path -LiteralPath "$data\early\old2.dll") -and -not (Test-Path -LiteralPath "$data\early\old2.ini") -and
+        (Test-Path -LiteralPath "$mods\old2\old2.dll") -and (Text "$mods\old2\old2.ini") -eq 'mine')
+    # VISE plugin .dll files still go to user-plugins as .asi when the shim is installed.
+    [IO.File]::WriteAllBytes("$in\late-shim.dll", ($pe + [Text.Encoding]::ASCII.GetBytes("`0ViceHook.dll`0scriptRegister`0")))
+    $lateShimOut = Add "$in\late-shim.dll"
+    Check 'a plugin DLL still goes to user-plugins with the shim installed' ((Test-Path -LiteralPath "$data\user-plugins\late-shim.asi") -and -not (Test-Path -LiteralPath "$mods\late-shim") -and $lateShimOut -notmatch 'DLL mod for WingVIn')
 } finally { Remove-Item -LiteralPath $base -Recurse -Force }
 if ($script:failed) { "$script:failed wrong"; exit 1 }
 'All right.'
